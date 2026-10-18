@@ -2,7 +2,14 @@
 # Copyright 2016 Roger Marsh
 # Licence: See LICENCE (BSD licence)
 
-"""findvalues tests"""
+"""Verify all index values are returned as a set.
+
+For the apsw and sqlite3 interfaces the find_values method gets the answer
+to be tested.
+
+For the other database interfaces find_values ia an alias of
+find_values_ascending.
+"""
 
 import unittest
 import os

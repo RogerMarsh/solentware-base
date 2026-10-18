@@ -152,7 +152,7 @@ def _open_database__in_memory_no_txn_generated_filespec(self):
         self.database.close_database()
 
 
-def _open_database__in_directory_txn_generated_filespec(self):
+def _open_database__in_directory_txn_each_generated_filespec(self):
     # No cachesize problem for bsddb3 when database is not in memory.
     # Transaction for each record.
     self.database = self._D(
@@ -177,7 +177,7 @@ def _open_database__in_directory_txn_generated_filespec(self):
         self.database.close_database()
 
 
-def _open_database__in_directory_txn_generated_filespec(self):
+def _open_database__in_directory_txn_all_generated_filespec(self):
     # No cachesize problem for bsddb3 when database is not in memory.
     # Transaction for all records.
     self.database = self._D(
@@ -260,8 +260,8 @@ if unqlite:
         test_01 = _open_database__no_files
         test_02 = _open_database__in_memory_txn_generated_filespec
         test_03 = _open_database__in_memory_no_txn_generated_filespec
-        test_04 = _open_database__in_directory_txn_generated_filespec
-        test_05 = _open_database__in_directory_txn_generated_filespec
+        test_04 = _open_database__in_directory_txn_each_generated_filespec
+        test_05 = _open_database__in_directory_txn_all_generated_filespec
 
 
 if vedis:
@@ -275,8 +275,8 @@ if vedis:
         test_01 = _open_database__no_files
         test_02 = _open_database__in_memory_txn_generated_filespec
         test_03 = _open_database__in_memory_no_txn_generated_filespec
-        test_04 = _open_database__in_directory_txn_generated_filespec
-        test_05 = _open_database__in_directory_txn_generated_filespec
+        test_04 = _open_database__in_directory_txn_each_generated_filespec
+        test_05 = _open_database__in_directory_txn_all_generated_filespec
 
 
 if berkeleydb:
@@ -290,8 +290,8 @@ if berkeleydb:
         test_01 = _open_database__no_files
         test_02 = _open_database__in_memory_txn_generated_filespec
         test_03 = _open_database__in_memory_no_txn_generated_filespec
-        test_04 = _open_database__in_directory_txn_generated_filespec
-        test_05 = _open_database__in_directory_txn_generated_filespec
+        test_04 = _open_database__in_directory_txn_each_generated_filespec
+        test_05 = _open_database__in_directory_txn_all_generated_filespec
 
 
 if bsddb3:
@@ -305,8 +305,8 @@ if bsddb3:
         test_01 = _open_database__no_files
         test_02 = _open_database__in_memory_txn_generated_filespec
         test_03 = _open_database__in_memory_no_txn_generated_filespec
-        test_04 = _open_database__in_directory_txn_generated_filespec
-        test_05 = _open_database__in_directory_txn_generated_filespec
+        test_04 = _open_database__in_directory_txn_each_generated_filespec
+        test_05 = _open_database__in_directory_txn_all_generated_filespec
 
 
 if sqlite3:
@@ -320,8 +320,8 @@ if sqlite3:
         test_01 = _open_database__no_files
         test_02 = _open_database__in_memory_txn_generated_filespec
         test_03 = _open_database__in_memory_no_txn_generated_filespec
-        test_04 = _open_database__in_directory_txn_generated_filespec
-        test_05 = _open_database__in_directory_txn_generated_filespec
+        test_04 = _open_database__in_directory_txn_each_generated_filespec
+        test_05 = _open_database__in_directory_txn_all_generated_filespec
 
 
 if apsw:
@@ -335,8 +335,8 @@ if apsw:
         test_01 = _open_database__no_files
         test_02 = _open_database__in_memory_txn_generated_filespec
         test_03 = _open_database__in_memory_no_txn_generated_filespec
-        test_04 = _open_database__in_directory_txn_generated_filespec
-        test_05 = _open_database__in_directory_txn_generated_filespec
+        test_04 = _open_database__in_directory_txn_each_generated_filespec
+        test_05 = _open_database__in_directory_txn_all_generated_filespec
 
 
 if lmdb:
@@ -347,8 +347,8 @@ if lmdb:
             self._engine = _lmdb
             super().setUp()
 
-        test_04 = _open_database__in_directory_txn_generated_filespec
-        test_05 = _open_database__in_directory_txn_generated_filespec
+        test_04 = _open_database__in_directory_txn_each_generated_filespec
+        test_05 = _open_database__in_directory_txn_all_generated_filespec
 
 
 if dptapi:
@@ -359,8 +359,8 @@ if dptapi:
             self._engine = _dpt
             super().setUp()
 
-        test_04 = _open_database__in_directory_txn_generated_filespec
-        test_05 = _open_database__in_directory_txn_generated_filespec
+        test_04 = _open_database__in_directory_txn_each_generated_filespec
+        test_05 = _open_database__in_directory_txn_all_generated_filespec
 
 
 if ndbm_module:
@@ -371,8 +371,8 @@ if ndbm_module:
             self._engine = _nosql
             super().setUp()
 
-        test_04 = _open_database__in_directory_txn_generated_filespec
-        test_05 = _open_database__in_directory_txn_generated_filespec
+        test_04 = _open_database__in_directory_txn_each_generated_filespec
+        test_05 = _open_database__in_directory_txn_all_generated_filespec
 
 
 if gnu_module:
@@ -383,8 +383,8 @@ if gnu_module:
             self._engine = _nosql
             super().setUp()
 
-        test_04 = _open_database__in_directory_txn_generated_filespec
-        test_05 = _open_database__in_directory_txn_generated_filespec
+        test_04 = _open_database__in_directory_txn_each_generated_filespec
+        test_05 = _open_database__in_directory_txn_all_generated_filespec
 
 
 if __name__ == "__main__":
