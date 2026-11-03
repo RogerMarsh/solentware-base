@@ -99,6 +99,22 @@ def populate(database, data, transaction=True):
             database.commit()
 
 
+def populate_many(database, data, transaction=True):
+    """Create many records from data, in a transaction by default."""
+    Record = record.Record
+    tablename = data.tablename
+    for tags, text in data.records():
+        for t in text:
+            r = Record(valueclass=Value)
+            r.value.load(repr(t))
+            r.value.tags = tags
+            if transaction:
+                database.start_transaction()
+            database.put_instance(tablename, r)
+            if transaction:
+                database.commit()
+
+
 class DataGenerator:
     """Create test data generator for tablename and data."""
 

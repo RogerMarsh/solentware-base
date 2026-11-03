@@ -702,20 +702,15 @@ class Database(_database.Database):
         with a name starting with the file name in the specification.
 
         """
-        ddname = specification[DDNAME]
         file, ext = os.path.splitext(specification[FILE])
         files = [
             os.path.splitext(f)
             for f in os.listdir(home_directory)
             if f.startswith(file) and f.endswith(ext)
         ]
-        if (len(files) == 1 and files[0][0] == file) or not (files):
+        if (len(files) == 1 and files[0][0] == file) or not files:
             return DPTFile
         return DPTGroup
-
-    # The make_recordset_* methods should first take a FD recordset to lock
-    # records while evaluating.  Perhaps DPTFile or _CursorDPT foundset_*
-    # methods usable.
 
     def recordlist_record_number(self, file, key=None, cache_size=1):
         """Return _DPTRecordList on file containing records for key.
@@ -723,17 +718,7 @@ class Database(_database.Database):
         cache_size is not relevant to DPT.
         """
         del cache_size
-        dptfile = self.table[file]
-        recordlist = new_dptrecordlist(dptfile)
-        if key is None:
-            return recordlist
-        foundset = new_dptfoundset(
-            dptfile,
-            dptapi.APIFindSpecification(dptapi.FD_SINGLEREC, key),
-        )
-        recordlist |= foundset
-        foundset.close()
-        return recordlist
+        return self.table[file].recordlist_record_number(key=key)
 
     def recordlist_record_number_range(
         self, file, keystart=None, keyend=None, cache_size=1
@@ -745,22 +730,10 @@ class Database(_database.Database):
 
         cache_size is not relevant to DPT.
         """
-        if keystart is None and keyend is None:
-            return self.recordlist_ebm(file, cache_size=cache_size)
-        dptfile = self.table[file]
-        recordlist = new_dptrecordlist(dptfile)
-        if keystart is None:
-            keystart = 0
-        spec = dptapi.APIFindSpecification(dptapi.FD_POINT, keystart)
-        if keyend is not None:
-            spec &= dptapi.APIFindSpecification(dptapi.FD_NOT_POINT, keyend)
-        foundset = new_dptfoundset(
-            dptfile,
-            spec,
+        del cache_size
+        return self.table[file].recordlist_record_number_range(
+            keystart=keystart, keyend=keyend
         )
-        recordlist |= foundset
-        foundset.close()
-        return recordlist
 
     def recordlist_ebm(self, file, cache_size=1):
         """Return _DPTRecordList on file for records which exist.
@@ -768,19 +741,7 @@ class Database(_database.Database):
         cache_size is not relevant to DPT.
         """
         del cache_size
-        dptfile = self.table[file]
-        recordlist = new_dptrecordlist(dptfile)
-        foundset = new_dptfoundset(
-            dptfile,
-            dptapi.APIFindSpecification(
-                dptfile.dpt_field_names[dptfile.primary],
-                dptapi.FD_ALLRECS,
-                dptapi.APIFieldValue(""),
-            ),
-        )
-        recordlist |= foundset
-        foundset.close()
-        return recordlist
+        return self.table[file].recordlist_ebm()
 
     def recordlist_key_like(self, file, field, keylike=None, cache_size=1):
         """Return _DPTRecordList on file containing database records for field.
@@ -790,40 +751,7 @@ class Database(_database.Database):
         cache_size is not relevant to DPT.
         """
         del cache_size
-        dptfile = self.table[file]
-        recordlist = new_dptrecordlist(dptfile)
-        if keylike is None:
-            return recordlist
-        foundset = dptfile.table_connection.FindRecords(
-            dptapi.APIFindSpecification(
-                dptfile.dpt_field_names[dptfile.primary],
-                dptapi.FD_ALLRECS,
-                dptapi.APIFieldValue(""),
-            )
-        )
-        matcher = re.compile(keylike)
-        dvcursor = dptfile.table_connection.OpenDirectValueCursor(
-            dptapi.APIFindValuesSpecification(dptfile.secondary[field])
-        )
-        dvcursor.GotoFirst()
-        while dvcursor.Accessible():
-            value = dvcursor.GetCurrentValue()
-            if matcher.search(value.ExtractString()):
-                vfs = new_dptfoundset(
-                    dptfile,
-                    dptapi.APIFindSpecification(
-                        dptfile.secondary[field],
-                        dptapi.FD_EQ,
-                        dptapi.APIFieldValue(value),
-                    ),
-                    foundset,
-                )
-                recordlist |= vfs
-                vfs.close()
-            dvcursor.Advance(1)
-        dptfile.table_connection.CloseDirectValueCursor(dvcursor)
-        dptfile.table_connection.DestroyRecordSet(foundset)
-        return recordlist
+        return self.table[file].recordlist_key_like(field, keylike=keylike)
 
     def recordlist_key(self, file, field, key=None, cache_size=1):
         """Return _DPTRecordList on file containing records for field with key.
@@ -831,22 +759,7 @@ class Database(_database.Database):
         cache_size is not relevant to DPT.
         """
         del cache_size
-        dptfile = self.table[file]
-        recordlist = new_dptrecordlist(dptfile)
-        if key is None:
-            return recordlist
-        foundset = new_dptfoundset(
-            dptfile,
-            dptapi.APIFindSpecification(
-                dptfile.secondary[field],
-                dptapi.FD_EQ,
-                dptapi.APIFieldValue(self.encode_record_selector(key)),
-            ),
-            dptapi.FD_LOCK_SHR,
-        )
-        recordlist |= foundset
-        foundset.close()
-        return recordlist
+        return self.table[file].recordlist_key(field, key=key)
 
     def recordlist_key_startswith(
         self, file, field, keystart=None, cache_size=1
@@ -858,42 +771,9 @@ class Database(_database.Database):
         cache_size is not relevant to DPT.
         """
         del cache_size
-        dptfile = self.table[file]
-        recordlist = new_dptrecordlist(dptfile)
-        if keystart is None:
-            return recordlist
-        foundset = dptfile.table_connection.FindRecords(
-            dptapi.APIFindSpecification(
-                dptfile.dpt_field_names[dptfile.primary],
-                dptapi.FD_ALLRECS,
-                dptapi.APIFieldValue(""),
-            )
+        return self.table[file].recordlist_key_startswith(
+            field, keystart=keystart
         )
-        dvcursor = dptfile.table_connection.OpenDirectValueCursor(
-            dptapi.APIFindValuesSpecification(dptfile.secondary[field])
-        )
-        dvcursor.SetDirection(dptapi.CURSOR_ASCENDING)
-        dvcursor.SetRestriction_LoLimit(dptapi.APIFieldValue(keystart), True)
-        dvcursor.GotoFirst()
-        while dvcursor.Accessible():
-            value = dvcursor.GetCurrentValue()
-            if not value.ExtractString().startswith(keystart):
-                break
-            vfs = new_dptfoundset(
-                dptfile,
-                dptapi.APIFindSpecification(
-                    dptfile.secondary[field],
-                    dptapi.FD_EQ,
-                    dptapi.APIFieldValue(value),
-                ),
-                foundset,
-            )
-            recordlist |= vfs
-            vfs.close()
-            dvcursor.Advance(1)
-        dptfile.table_connection.CloseDirectValueCursor(dvcursor)
-        dptfile.table_connection.DestroyRecordSet(foundset)
-        return recordlist
 
     def recordlist_key_range(
         self, file, field, ge=None, gt=None, le=None, lt=None, cache_size=1
@@ -904,57 +784,10 @@ class Database(_database.Database):
 
         cache_size is not relevant to DPT.
         """
-        if isinstance(ge, str) and isinstance(gt, str):
-            raise DatabaseError("Both 'ge' and 'gt' given in key range")
-        if isinstance(le, str) and isinstance(lt, str):
-            raise DatabaseError("Both 'le' and 'lt' given in key range")
-        if ge is None and gt is None and le is None and lt is None:
-            return self.recordlist_all(file, field, cache_size=cache_size)
-        dptfile = self.table[file]
-        recordlist = new_dptrecordlist(dptfile)
-        if le is None and lt is None:
-            foundset = new_dptfoundset(
-                dptfile,
-                dptapi.APIFindSpecification(
-                    dptfile.secondary[field],
-                    dptapi.FD_GE if ge is not None else dptapi.FD_GT,
-                    dptapi.APIFieldValue(ge or gt or ""),
-                ),
-            )
-        elif ge is None and gt is None:
-            foundset = new_dptfoundset(
-                dptfile,
-                dptapi.APIFindSpecification(
-                    dptfile.secondary[field],
-                    dptapi.FD_LE if le is not None else dptapi.FD_LT,
-                    dptapi.APIFieldValue(le or lt or ""),
-                ),
-            )
-        else:
-            if ge:
-                range_ = (
-                    dptapi.FD_RANGE_GE_LE
-                    if le is not None
-                    else dptapi.FD_RANGE_GE_LT
-                )
-            else:
-                range_ = (
-                    dptapi.FD_RANGE_GT_LE
-                    if le is not None
-                    else dptapi.FD_RANGE_GT_LT
-                )
-            foundset = new_dptfoundset(
-                dptfile,
-                dptapi.APIFindSpecification(
-                    dptfile.secondary[field],
-                    range_,
-                    dptapi.APIFieldValue(ge or gt or ""),
-                    dptapi.APIFieldValue(le or lt or ""),
-                ),
-            )
-        recordlist |= foundset
-        foundset.close()
-        return recordlist
+        del cache_size
+        return self.table[file].recordlist_key_range(
+            field, ge=ge, gt=gt, le=le, lt=lt
+        )
 
     def recordlist_all(self, file, field, cache_size=1):
         """Return _DPTRecordList on file containing records for field.
@@ -962,20 +795,7 @@ class Database(_database.Database):
         cache_size is not relevant to DPT.
         """
         del cache_size
-        dptfile = self.table[file]
-        recordlist = new_dptrecordlist(dptfile)
-        foundset = new_dptfoundset(
-            dptfile,
-            dptapi.APIFindSpecification(
-                dptfile.secondary[field],
-                dptapi.FD_GE,
-                dptapi.APIFieldValue(self.encode_record_selector("")),
-            ),
-            dptapi.FD_LOCK_SHR,
-        )
-        recordlist |= foundset
-        foundset.close()
-        return recordlist
+        return self.table[file].recordlist_all(field)
 
     def recordlist_nil(self, file, cache_size=1):
         """Return empty _DPTRecordList on file.
@@ -983,7 +803,7 @@ class Database(_database.Database):
         cache_size is not relevant to DPT.
         """
         del cache_size
-        return new_dptrecordlist(self.table[file])
+        return self.table[file].recordlist_nil()
 
     def unfile_records_under(self, file, field, key):
         """Delete the reference to records for index field[key].
@@ -1444,6 +1264,229 @@ class _DPTFile:
             self._dbe.APIFindSpecification(self._dbe.FD_NOT_POINT, recnum),
             recordset,
         )
+
+    def recordlist_record_number(self, key=None):
+        """Return _DPTRecordList on file containing records for key."""
+        recordlist = new_dptrecordlist(self)
+        if key is None:
+            return recordlist
+        foundset = new_dptfoundset(
+            self,
+            dptapi.APIFindSpecification(dptapi.FD_SINGLEREC, key),
+        )
+        recordlist |= foundset
+        foundset.close()
+        return recordlist
+
+    def recordlist_record_number_range(self, keystart=None, keyend=None):
+        """Return _DPTRecordList on file for records which exist in key range.
+
+        keystart and keyend define the range of record numbers to be
+        searched.
+        """
+        if keystart is None and keyend is None:
+            return self.recordlist_ebm()
+        recordlist = new_dptrecordlist(self)
+        if keystart is None:
+            keystart = 0
+        spec = dptapi.APIFindSpecification(dptapi.FD_POINT, keystart)
+        if keyend is not None:
+            spec &= dptapi.APIFindSpecification(
+                dptapi.FD_NOT_POINT, keyend + 1
+            )
+        foundset = new_dptfoundset(self, spec)
+        recordlist |= foundset
+        foundset.close()
+        return recordlist
+
+    def recordlist_ebm(self):
+        """Return _DPTRecordList on file for records which exist."""
+        recordlist = new_dptrecordlist(self)
+        foundset = new_dptfoundset(
+            self,
+            dptapi.APIFindSpecification(
+                self.dpt_field_names[self.primary],
+                dptapi.FD_ALLRECS,
+                dptapi.APIFieldValue(""),
+            ),
+        )
+        recordlist |= foundset
+        foundset.close()
+        return recordlist
+
+    def recordlist_key_like(self, field, keylike=None):
+        """Return _DPTRecordList on file containing database records for field.
+
+        The chosen keys contain keylike.
+        """
+        recordlist = new_dptrecordlist(self)
+        if keylike is None:
+            return recordlist
+        foundset = self.table_connection.FindRecords(
+            dptapi.APIFindSpecification(
+                self.dpt_field_names[self.primary],
+                dptapi.FD_ALLRECS,
+                dptapi.APIFieldValue(""),
+            )
+        )
+        matcher = re.compile(keylike)
+        dvcursor = self.table_connection.OpenDirectValueCursor(
+            dptapi.APIFindValuesSpecification(self.secondary[field])
+        )
+        dvcursor.GotoFirst()
+        while dvcursor.Accessible():
+            value = dvcursor.GetCurrentValue()
+            if matcher.search(value.ExtractString()):
+                vfs = new_dptfoundset(
+                    self,
+                    dptapi.APIFindSpecification(
+                        self.secondary[field],
+                        dptapi.FD_EQ,
+                        dptapi.APIFieldValue(value),
+                    ),
+                    foundset,
+                )
+                recordlist |= vfs
+                vfs.close()
+            dvcursor.Advance(1)
+        self.table_connection.CloseDirectValueCursor(dvcursor)
+        self.table_connection.DestroyRecordSet(foundset)
+        return recordlist
+
+    def recordlist_key(self, field, key=None):
+        """Return _DPTRecordList on file containing records for field key."""
+        recordlist = new_dptrecordlist(self)
+        if key is None:
+            return recordlist
+        foundset = new_dptfoundset(
+            self,
+            dptapi.APIFindSpecification(
+                self.secondary[field],
+                dptapi.FD_EQ,
+                dptapi.APIFieldValue(key),
+            ),
+            dptapi.FD_LOCK_SHR,
+        )
+        recordlist |= foundset
+        foundset.close()
+        return recordlist
+
+    def recordlist_key_startswith(self, field, keystart=None):
+        """Return _DPTRecordList on file containing records for field.
+
+        The selected records have keys starting keystart.
+        """
+        recordlist = new_dptrecordlist(self)
+        if keystart is None:
+            return recordlist
+        foundset = self.table_connection.FindRecords(
+            dptapi.APIFindSpecification(
+                self.dpt_field_names[self.primary],
+                dptapi.FD_ALLRECS,
+                dptapi.APIFieldValue(""),
+            )
+        )
+        dvcursor = self.table_connection.OpenDirectValueCursor(
+            dptapi.APIFindValuesSpecification(self.secondary[field])
+        )
+        dvcursor.SetDirection(dptapi.CURSOR_ASCENDING)
+        dvcursor.SetRestriction_LoLimit(dptapi.APIFieldValue(keystart), True)
+        dvcursor.GotoFirst()
+        while dvcursor.Accessible():
+            value = dvcursor.GetCurrentValue()
+            if not value.ExtractString().startswith(keystart):
+                break
+            vfs = new_dptfoundset(
+                self,
+                dptapi.APIFindSpecification(
+                    self.secondary[field],
+                    dptapi.FD_EQ,
+                    dptapi.APIFieldValue(value),
+                ),
+                foundset,
+            )
+            recordlist |= vfs
+            vfs.close()
+            dvcursor.Advance(1)
+        self.table_connection.CloseDirectValueCursor(dvcursor)
+        self.table_connection.DestroyRecordSet(foundset)
+        return recordlist
+
+    def recordlist_key_range(self, field, ge=None, gt=None, le=None, lt=None):
+        """Return _DPTRecordList on file containing records for field.
+
+        The keys in range are set by combinations of ge, gt, le, and lt.
+        """
+        if isinstance(ge, str) and isinstance(gt, str):
+            raise DatabaseError("Both 'ge' and 'gt' given in key range")
+        if isinstance(le, str) and isinstance(lt, str):
+            raise DatabaseError("Both 'le' and 'lt' given in key range")
+        if ge is None and gt is None and le is None and lt is None:
+            return self.recordlist_all(field)
+        recordlist = new_dptrecordlist(self)
+        if le is None and lt is None:
+            foundset = new_dptfoundset(
+                self,
+                dptapi.APIFindSpecification(
+                    self.secondary[field],
+                    dptapi.FD_GE if ge is not None else dptapi.FD_GT,
+                    dptapi.APIFieldValue(ge or gt or ""),
+                ),
+            )
+        elif ge is None and gt is None:
+            foundset = new_dptfoundset(
+                self,
+                dptapi.APIFindSpecification(
+                    self.secondary[field],
+                    dptapi.FD_LE if le is not None else dptapi.FD_LT,
+                    dptapi.APIFieldValue(le or lt or ""),
+                ),
+            )
+        else:
+            if ge:
+                range_ = (
+                    dptapi.FD_RANGE_GE_LE
+                    if le is not None
+                    else dptapi.FD_RANGE_GE_LT
+                )
+            else:
+                range_ = (
+                    dptapi.FD_RANGE_GT_LE
+                    if le is not None
+                    else dptapi.FD_RANGE_GT_LT
+                )
+            foundset = new_dptfoundset(
+                self,
+                dptapi.APIFindSpecification(
+                    self.secondary[field],
+                    range_,
+                    dptapi.APIFieldValue(ge or gt or ""),
+                    dptapi.APIFieldValue(le or lt or ""),
+                ),
+            )
+        recordlist |= foundset
+        foundset.close()
+        return recordlist
+
+    def recordlist_all(self, field):
+        """Return _DPTRecordList on file containing records for field."""
+        recordlist = new_dptrecordlist(self)
+        foundset = new_dptfoundset(
+            self,
+            dptapi.APIFindSpecification(
+                self.secondary[field],
+                dptapi.FD_GE,
+                dptapi.APIFieldValue(""),
+            ),
+            dptapi.FD_LOCK_SHR,
+        )
+        recordlist |= foundset
+        foundset.close()
+        return recordlist
+
+    def recordlist_nil(self):
+        """Return empty _DPTRecordList on file."""
+        return new_dptrecordlist(self)
 
 
 class DPTFile(_DPTFile):
@@ -2019,6 +2062,7 @@ class DPTGroup(_DPTFile):
         respectively, which are the extra pages of the two tables to do
         the increase in size.
         """
+        del dbserv
         if self.opencontext is not None:
             _increase_file_pages(
                 self.file_in_group_opencontext[0], *page_counts
@@ -2034,6 +2078,7 @@ class DPTGroup(_DPTFile):
 
     def get_extents(self, dbserv):
         """Return current extents for group update file."""
+        del dbserv
         return _get_extents(self.file_in_group_opencontext[0])
 
     def find_values_ascending(self, valuespec):
