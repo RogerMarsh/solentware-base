@@ -47,12 +47,12 @@ from ..constants import (
 from .. import filespec
 
 
-def generate_filespec(data_generator):
+def generate_filespec(data_generator, default_records=20):
     """Define a minimal FileSpec and return it."""
     ordered, unordered = data_generator.fields()
     tablename = data_generator.tablename
     filedef = {
-        PRIMARY: tablename,
+        PRIMARY: data_generator.primary,
         FILE: filespec.FileSpec.dpt_dsn(tablename),
         DDNAME: tablename.upper(),
     }
@@ -65,7 +65,7 @@ def generate_filespec(data_generator):
         filedef[SECONDARY][f] = None
         filedef[FIELDS][f] = {INV: True, ORD: True, ACCESS_METHOD: HASH}
     # Add adjustments to DPT defaults when suitable values are known.
-    filedef[DEFAULT_RECORDS] = 20
+    filedef[DEFAULT_RECORDS] = default_records
     # Return FileSpec
     return filespec.FileSpec(**{tablename: filedef})
 
@@ -115,12 +115,30 @@ def populate_many(database, data, transaction=True):
                 database.commit()
 
 
-class DataGenerator:
-    """Create test data generator for tablename and data."""
+def populate_many_two(database, data, transaction=True):
+    """Create many records from data, in a transaction by default."""
+    Record = record.Record
+    tablename = data.tablename
+    count = 0
+    for tags, text in data.records_two():
+        r = Record(valueclass=Value)
+        r.value.load(repr(text))
+        r.value.tags = tags
+        if transaction:
+            database.start_transaction()
+        database.put_instance(tablename, r)
+        count += 1
+        if transaction:
+            database.commit()
 
-    def __init__(self, tablename=None, data=()):
-        """Add tablename and data to instance state."""
+
+class DataGenerator:
+    """Create test data generator for tablename, primary, and data."""
+
+    def __init__(self, tablename=None, primary=None, data=()):
+        """Add tablename, primary field name, and data, to instance state."""
         self.tablename = tablename
+        self.primary = primary
         self.data = data
 
     def fields(self):
@@ -131,6 +149,12 @@ class DataGenerator:
         """Return tuple of index values and data."""
         for data in self.data:
             yield tuple(data), data
+
+    def records_two(self):
+        """Return tuple of index values and data."""
+        for data in self.data:
+            for value, keys in data:
+                yield keys, value
 
 
 if __name__ == "__main__":

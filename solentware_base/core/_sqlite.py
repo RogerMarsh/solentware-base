@@ -2620,7 +2620,7 @@ class CursorPrimary(Cursor):
 
     def get_record_at_position(self, position=None):
         """Return record for positionth record in file or None."""
-        if not position:  # Include position 0 in this case.
+        if position is None:
             return None
         if position < 0:
             statement = " ".join(
@@ -2646,7 +2646,7 @@ class CursorPrimary(Cursor):
                     "offset ?",
                 )
             )
-            values = (str(position - 1),)
+            values = (str(position),)
         self._most_recent_row_read = self._cursor.execute(
             statement, values
         ).fetchone()
@@ -3728,7 +3728,7 @@ class CursorSecondary(Cursor):
         if not rows:
             return None
         if len(rows) != 1:
-            raise DatabaseError("More than one segment for index value")
+            raise DatabaseError("Index must refer to unique record")
         segment_number, reference_count, record_number = rows[0]
         if reference_count != 1:
             raise DatabaseError("Index must refer to unique record")

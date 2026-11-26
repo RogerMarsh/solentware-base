@@ -403,16 +403,21 @@ class Cursor_primary:
         self.assertEqual(cgrap(-81), None)
 
     def t08_get_record_at_position_03(self):
-        cgrap = self.cursor.get_record_at_position
-        self.assertEqual(cgrap(1), (0, "'Data for record 0'"))
-        self.assertEqual(cgrap(30), (29, repr("Data for record 29")))
-        self.assertEqual(cgrap(31), (30, repr("Data for record 30")))
-        self.assertEqual(cgrap(32), (31, repr("Data for record 31")))
-        self.assertEqual(cgrap(33), (152, repr("Data for record 152")))
-        self.assertEqual(cgrap(56), (175, repr("Data for record 175")))
-        self.assertEqual(cgrap(57), (296, repr("Data for record 296")))
-        self.assertEqual(cgrap(80), (319, repr("Data for record 319")))
-        self.assertEqual(cgrap(81), None)
+        for position, answer in (
+            (0, (0, repr("Data for record 0"))),
+            (29, (29, repr("Data for record 29"))),
+            (30, (30, repr("Data for record 30"))),
+            (31, (31, repr("Data for record 31"))),
+            (32, (152, repr("Data for record 152"))),
+            (55, (175, repr("Data for record 175"))),
+            (56, (296, repr("Data for record 296"))),
+            (79, (319, repr("Data for record 319"))),
+            (80, None),
+        ):
+            with self.subTest(position=position, answer=answer):
+                self.assertEqual(
+                    self.cursor.get_record_at_position(position), answer
+                )
 
     def t12_last(self):
         self.assertEqual(
@@ -571,16 +576,20 @@ class CursorPrimaryGetRecordAtPosition:
         self.cursor = _nosql.CursorPrimary(self.database, file="file1")
 
     def t01_get_record_at_position_01(self):
-        cgrap = self.cursor.get_record_at_position
-        self.assertEqual(cgrap(0), None)
-        self.assertEqual(cgrap(1), (7, "'Data for record 7'"))
-        self.assertEqual(cgrap(2), (8, "'Data for record 8'"))
-        self.assertEqual(cgrap(3), (152, "'Data for record 152'"))
-        self.assertEqual(cgrap(26), (175, "'Data for record 175'"))
-        self.assertEqual(cgrap(27), None)
-        self.assertEqual(cgrap(-1), (175, "'Data for record 175'"))
-        self.assertEqual(cgrap(-26), (7, "'Data for record 7'"))
-        self.assertEqual(cgrap(-27), None)
+        for position, answer in (
+            (0, (7, "'Data for record 7'")),
+            (1, (8, "'Data for record 8'")),
+            (2, (152, "'Data for record 152'")),
+            (25, (175, "'Data for record 175'")),
+            (26, None),
+            (-1, (175, "'Data for record 175'")),
+            (-26, (7, "'Data for record 7'")),
+            (-27, None),
+        ):
+            with self.subTest(position=position, answer=answer):
+                self.assertEqual(
+                    self.cursor.get_record_at_position(position), answer
+                )
 
 
 class Cursor_secondary:
@@ -1207,12 +1216,12 @@ if gnu_module:
         test_03 = Cursor_primary.t03___init__
         test_04 = Cursor_primary.t04_count_records
         test_05 = Cursor_primary.t05_first
-        test_06 = Cursor_primary.t06_get_position_of_record_01
-        test_06 = Cursor_primary.t06_get_position_of_record_02
-        test_06 = Cursor_primary.t06_get_position_of_record_03
-        test_08 = Cursor_primary.t08_get_record_at_position_01
-        test_08 = Cursor_primary.t08_get_record_at_position_02
-        test_08 = Cursor_primary.t08_get_record_at_position_03
+        test_06_01 = Cursor_primary.t06_get_position_of_record_01
+        test_06_02 = Cursor_primary.t06_get_position_of_record_02
+        test_06_03 = Cursor_primary.t06_get_position_of_record_03
+        test_08_01 = Cursor_primary.t08_get_record_at_position_01
+        test_08_02 = Cursor_primary.t08_get_record_at_position_02
+        test_08_03 = Cursor_primary.t08_get_record_at_position_03
         test_12 = Cursor_primary.t12_last
         test_13 = Cursor_primary.t13_nearest
         test_14 = Cursor_primary.t14_next_01
@@ -1350,12 +1359,12 @@ if ndbm_module:
         test_03 = Cursor_primary.t03___init__
         test_04 = Cursor_primary.t04_count_records
         test_05 = Cursor_primary.t05_first
-        test_06 = Cursor_primary.t06_get_position_of_record_01
-        test_06 = Cursor_primary.t06_get_position_of_record_02
-        test_06 = Cursor_primary.t06_get_position_of_record_03
-        test_08 = Cursor_primary.t08_get_record_at_position_01
-        test_08 = Cursor_primary.t08_get_record_at_position_02
-        test_08 = Cursor_primary.t08_get_record_at_position_03
+        test_06_01 = Cursor_primary.t06_get_position_of_record_01
+        test_06_02 = Cursor_primary.t06_get_position_of_record_02
+        test_06_03 = Cursor_primary.t06_get_position_of_record_03
+        test_08_01 = Cursor_primary.t08_get_record_at_position_01
+        test_08_02 = Cursor_primary.t08_get_record_at_position_02
+        test_08_03 = Cursor_primary.t08_get_record_at_position_03
         test_12 = Cursor_primary.t12_last
         test_13 = Cursor_primary.t13_nearest
         test_14 = Cursor_primary.t14_next_01
@@ -1473,12 +1482,12 @@ if unqlite:
         test_03 = Cursor_primary.t03___init__
         test_04 = Cursor_primary.t04_count_records
         test_05 = Cursor_primary.t05_first
-        test_06 = Cursor_primary.t06_get_position_of_record_01
-        test_06 = Cursor_primary.t06_get_position_of_record_02
-        test_06 = Cursor_primary.t06_get_position_of_record_03
-        test_08 = Cursor_primary.t08_get_record_at_position_01
-        test_08 = Cursor_primary.t08_get_record_at_position_02
-        test_08 = Cursor_primary.t08_get_record_at_position_03
+        test_06_01 = Cursor_primary.t06_get_position_of_record_01
+        test_06_02 = Cursor_primary.t06_get_position_of_record_02
+        test_06_03 = Cursor_primary.t06_get_position_of_record_03
+        test_08_01 = Cursor_primary.t08_get_record_at_position_01
+        test_08_02 = Cursor_primary.t08_get_record_at_position_02
+        test_08_03 = Cursor_primary.t08_get_record_at_position_03
         test_12 = Cursor_primary.t12_last
         test_13 = Cursor_primary.t13_nearest
         test_14 = Cursor_primary.t14_next_01
@@ -1596,12 +1605,12 @@ if vedis:
         test_03 = Cursor_primary.t03___init__
         test_04 = Cursor_primary.t04_count_records
         test_05 = Cursor_primary.t05_first
-        test_06 = Cursor_primary.t06_get_position_of_record_01
-        test_06 = Cursor_primary.t06_get_position_of_record_02
-        test_06 = Cursor_primary.t06_get_position_of_record_03
-        test_08 = Cursor_primary.t08_get_record_at_position_01
-        test_08 = Cursor_primary.t08_get_record_at_position_02
-        test_08 = Cursor_primary.t08_get_record_at_position_03
+        test_06_01 = Cursor_primary.t06_get_position_of_record_01
+        test_06_02 = Cursor_primary.t06_get_position_of_record_02
+        test_06_03 = Cursor_primary.t06_get_position_of_record_03
+        test_08_01 = Cursor_primary.t08_get_record_at_position_01
+        test_08_02 = Cursor_primary.t08_get_record_at_position_02
+        test_08_03 = Cursor_primary.t08_get_record_at_position_03
         test_12 = Cursor_primary.t12_last
         test_13 = Cursor_primary.t13_nearest
         test_14 = Cursor_primary.t14_next_01

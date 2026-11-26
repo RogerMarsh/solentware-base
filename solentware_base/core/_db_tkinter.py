@@ -2543,7 +2543,7 @@ class CursorPrimary(Cursor):
 
     def get_record_at_position(self, position=None):
         """Return record for positionth record in file or None."""
-        if not position:  # Include position 0 in this case.
+        if position is None:
             return None
         count = 0
         abspos = abs(position)
@@ -2574,13 +2574,13 @@ class CursorPrimary(Cursor):
                     segment_ebm = Bitarray()
                     segment_ebm.frombytes(record[0][1])
                     ebm_count = segment_ebm.count()
-                    if count + ebm_count < abspos:
+                    if count + ebm_count <= abspos:
                         count += ebm_count
                         record = tcl_tk_call((ebm_cursor, "get", "-next"))
                         continue
-                    recno = segment_ebm.search(SINGLEBIT)[
-                        position - count - 1
-                    ] + ((record[0][0] - 1) * SegmentSize.db_segment_size)
+                    recno = segment_ebm.search(SINGLEBIT)[position - count] + (
+                        (record[0][0] - 1) * SegmentSize.db_segment_size
+                    )
                     return self._decode_record(
                         tcl_tk_call((self._cursor, "get", "-set", recno))
                     )

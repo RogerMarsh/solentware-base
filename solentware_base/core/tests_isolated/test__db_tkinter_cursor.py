@@ -430,35 +430,23 @@ class Cursor_primary__get_record_at_position(_DB):
         for start, stop in ((1, 256), (299, 300), (304, 305), (317, 318)):
             for record_number in range(start, stop):
                 self.create_record(record_number)
-        self.assertEqual(self.cursor.get_record_at_position(260), None)
-        self.assertEqual(self.cursor.get_record_at_position(259), None)
-        self.assertEqual(
-            self.cursor.get_record_at_position(258), (317, str(317))
-        )
-        self.assertEqual(
-            self.cursor.get_record_at_position(257), (304, str(304))
-        )
-        self.assertEqual(
-            self.cursor.get_record_at_position(256), (299, str(299))
-        )
-        self.assertEqual(
-            self.cursor.get_record_at_position(255), (255, str(255))
-        )
-        self.assertEqual(
-            self.cursor.get_record_at_position(254), (254, str(254))
-        )
-        self.assertEqual(
-            self.cursor.get_record_at_position(128), (128, str(128))
-        )
-        self.assertEqual(
-            self.cursor.get_record_at_position(127), (127, str(127))
-        )
-        self.assertEqual(
-            self.cursor.get_record_at_position(126), (126, str(126))
-        )
-        self.assertEqual(self.cursor.get_record_at_position(1), (1, str(1)))
-        # Same as self.cursor.get_record_at_position(-259)
-        self.assertEqual(self.cursor.get_record_at_position(0), None)
+        for position, answer in (
+            (260, None),
+            (259, None),
+            (257, (317, str(317))),
+            (256, (304, str(304))),
+            (255, (299, str(299))),
+            (254, (255, str(255))),
+            (253, (254, str(254))),
+            (127, (128, str(128))),
+            (126, (127, str(127))),
+            (125, (126, str(126))),
+            (0, (1, str(1))),
+        ):
+            with self.subTest(position=position, answer=answer):
+                self.assertEqual(
+                    self.cursor.get_record_at_position(position), answer
+                )
 
     def test_08_get_record_at_position_05(self):
         # Records 1 to 255, 299, 304 and 317, in segment 3, exist.
@@ -476,14 +464,18 @@ class Cursor_primary__get_record_at_position(_DB):
         for start, stop in ((1, 256), (299, 300), (304, 305), (317, 318)):
             for record_number in range(start, stop):
                 self.create_record(record_number)
-        self.assertEqual(self.cursor.get_record_at_position(-260), None)
-        self.assertEqual(self.cursor.get_record_at_position(-259), None)
-        self.assertEqual(self.cursor.get_record_at_position(-258), (1, str(1)))
-        self.assertEqual(self.cursor.get_record_at_position(-257), (2, str(2)))
-        self.assertEqual(self.cursor.get_record_at_position(-256), (3, str(3)))
-        self.assertEqual(
-            self.cursor.get_record_at_position(-1), (317, str(317))
-        )
+        for position, answer in (
+            (-260, None),
+            (-259, None),
+            (-258, (1, str(1))),
+            (-257, (2, str(2))),
+            (-256, (3, str(3))),
+            (-1, (317, str(317))),
+        ):
+            with self.subTest(position=position, answer=answer):
+                self.assertEqual(
+                    self.cursor.get_record_at_position(position), answer
+                )
 
     def create_ebm(self, bmb=None):
         if bmb is None:

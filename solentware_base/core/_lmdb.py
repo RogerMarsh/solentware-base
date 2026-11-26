@@ -2230,7 +2230,7 @@ class CursorPrimary(Cursor):
 
     def get_record_at_position(self, position=None):
         """Return record for positionth record in file or None."""
-        if not position:  # Include position 0 in this case.
+        if position is None:
             return None
         count = 0
         abspos = abs(position)
@@ -2264,13 +2264,11 @@ class CursorPrimary(Cursor):
                     segment_ebm = Bitarray()
                     segment_ebm.frombytes(record[1])
                     ebm_count = segment_ebm.count()
-                    if count + ebm_count < abspos:
+                    if count + ebm_count <= abspos:
                         count += ebm_count
                         record = ebm_cursor.next()
                         continue
-                    recno = segment_ebm.search(SINGLEBIT)[
-                        position - count - 1
-                    ] + (
+                    recno = segment_ebm.search(SINGLEBIT)[position - count] + (
                         (int.from_bytes(record[0], byteorder="big"))
                         * SegmentSize.db_segment_size
                     )
@@ -2315,7 +2313,10 @@ class CursorPrimary(Cursor):
         # Should this be 'set_key_dup' and, or, return None if the 'set_*'
         # call returns False?
         self._cursor.set_key(record[0].to_bytes(4, byteorder="big"))
-        return self._decode_record(self._cursor.item())
+        item = self._cursor.item()
+        if item[0] == b"":
+            return None
+        return self._decode_record(item)
 
     def _decode_record(self, record):
         """Return decoded (key, value) of record."""

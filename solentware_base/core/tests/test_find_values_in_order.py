@@ -210,7 +210,7 @@ class _Database(unittest.TestCase):
         cls._tmp = TMP
         cls._folder = os.path.expanduser(os.path.join("~", cls._tmp))
         cls.dg = _index_generator.DataGenerator(
-            tablename=TABLE, data=cls._data
+            tablename=TABLE, primary=TABLE, data=cls._data
         )
         cls.generated_filespec = _index_generator.generate_filespec(cls.dg)
         cls.__ssb = SegmentSize.db_segment_size_bytes
@@ -457,7 +457,9 @@ if dptapi:
             # Setup first file in group with same name as group and
             # records from data[0].
             first_folder = os.path.expanduser(os.path.join("~", TMP))
-            dg = _index_generator.DataGenerator(tablename=TABLE, data=data[:1])
+            dg = _index_generator.DataGenerator(
+                tablename=TABLE, primary=TABLE, data=data[:1]
+            )
             generated_filespec = _index_generator.generate_filespec(dg)
             first_file_name = generated_filespec[TABLE][FILE]
             ssb = SegmentSize.db_segment_size_bytes
@@ -482,7 +484,7 @@ if dptapi:
             second_folder = os.path.expanduser(os.path.join("~", TMP, TMP))
             second_table = TABLE + "1"
             dg = _index_generator.DataGenerator(
-                tablename=second_table, data=data[-1:]
+                tablename=second_table, primary=TABLE, data=data[-1:]
             )
             generated_filespec = _index_generator.generate_filespec(dg)
             second_file_name = generated_filespec[second_table][FILE]

@@ -995,27 +995,6 @@ class _DPTFile:
     def _open_context(self, dbenv, context_specification):
         return dbenv.OpenContext(context_specification)
 
-    def get_primary_record(self, key):
-        """Return (key, value) or None given the record number in key."""
-        if key is None:
-            return None
-        foundset = self.foundset_record_number(key)
-        rscursor = foundset.recordset.OpenCursor()
-        try:
-            if rscursor.Accessible():
-                record = (
-                    key,
-                    self.join_primary_field_occurrences(
-                        rscursor.AccessCurrentRecordForRead()
-                    ),
-                )
-            else:
-                record = None
-        finally:
-            foundset.recordset.CloseCursor(rscursor)
-            foundset.close()
-        return record
-
     def join_primary_field_occurrences(self, record):
         """Return concatenated occurrences of field holding record value."""
         advance = record.AdvanceToNextFVPair
@@ -1776,6 +1755,9 @@ class DPTFile(_DPTFile):
     # argument to OpenDirectValueCursor and GotoLast() method in loops.
     # Advance(1), the default, is correct because cursor is CURSOR_DESCENDING.
     # The value tests will change too.
+    # DPTGroup.find_values_descending has to use a CURSOR_ASCENDING cursor
+    # so this method, DPTFile.find_values_descending, should be changed too
+    # for consistency.
     def find_values_descending(self, valuespec):
         """Yield index file values in valuespec range in descending order."""
         # DPT provides two ways of doing this.  The FindValues construct which
@@ -1908,6 +1890,27 @@ class DPTFile(_DPTFile):
         finally:
             self.opencontext.CloseDirectValueCursor(dvcursor)
 
+    def get_primary_record(self, key):
+        """Return (key, value) or None given the record number in key."""
+        if key is None:
+            return None
+        foundset = self.foundset_record_number(key)
+        try:
+            rscursor = foundset.recordset.OpenCursor()
+            try:
+                if rscursor.Accessible():
+                    return (
+                        key,
+                        self.join_primary_field_occurrences(
+                            rscursor.AccessCurrentRecordForRead()
+                        ),
+                    )
+                return None
+            finally:
+                foundset.recordset.CloseCursor(rscursor)
+        finally:
+            foundset.close()
+
 
 class DPTGroup(_DPTFile):
     """This class is used to access file groups in a DPT database."""
@@ -1949,7 +1952,7 @@ class DPTGroup(_DPTFile):
         self.opencontext = None
         group_api = dbenv.GrpServs()
         group_api.Delete(allocation, dptapi.PERM_GROUP)
-        for context in self.file_in_group_opencontext:
+        for context in self.file_in_group_opencontext.values():
             context.DestroyAllRecordSets()
             allocation = context.GetShortName()
             dbenv.CloseContext(context)
@@ -1992,7 +1995,8 @@ class DPTGroup(_DPTFile):
         max_ddname_len = 8
         number_length = max_ddname_len - len(self.ddname)
         file, ext = os.path.splitext(os.path.basename(self.file))
-        file_contexts = []
+        file_contexts = {}
+        allocations = []
         for number, name in enumerate(
             sorted(
                 os.path.splitext(f)
@@ -2014,21 +2018,21 @@ class DPTGroup(_DPTFile):
                 self._dbe.FILEDISP_OLD,
             )
             context_specification = self._dbe.APIContextSpecification(ddname)
-            file_contexts.append(
-                self._open_context(dbenv, context_specification)
+            file_contexts[ddname] = self._open_context(
+                dbenv, context_specification
             )
-        allocations = [context.GetShortName() for context in file_contexts]
+            allocations.append(file_contexts[ddname].GetShortName())
         dbenv.GrpServs().Create(
             self.ddname, allocations, self._dbe.PERM_GROUP, allocations[0]
         )
         context_specification = self._dbe.APIContextSpecification(self.ddname)
         self.opencontext = self._open_context(dbenv, context_specification)
-        self.file_in_group_opencontext = tuple(file_contexts)
+        self.file_in_group_opencontext = file_contexts
 
     def get_file_parameters(self, dbserv):
         """Get values of selected file parameters for files in group."""
         parameter = {}
-        for context in self.file_in_group_opencontext:
+        for context in self.file_in_group_opencontext.values():
             filename = os.path.basename(context.GetFullFilePath())
             parameter.update(
                 {
@@ -2052,7 +2056,7 @@ class DPTGroup(_DPTFile):
                 self,
                 dbserv,
                 sizing_record_counts=sizing_record_counts,
-                context=self.file_in_group_opencontext[0],
+                context=self.file_in_group_opencontext[self.ddname],
             )
 
     def increase_file_pages(self, dbserv, page_counts):
@@ -2065,7 +2069,7 @@ class DPTGroup(_DPTFile):
         del dbserv
         if self.opencontext is not None:
             _increase_file_pages(
-                self.file_in_group_opencontext[0], *page_counts
+                self.file_in_group_opencontext[self.ddname], *page_counts
             )
 
     def get_file_table_sizes(self, dbserv):
@@ -2074,12 +2078,14 @@ class DPTGroup(_DPTFile):
         FILE_PARAMETER_LIST has the required parameters, plus a few.
 
         """
-        return _get_file_table_sizes(dbserv, self.file_in_group_opencontext[0])
+        return _get_file_table_sizes(
+            dbserv, self.file_in_group_opencontext[self.ddname]
+        )
 
     def get_extents(self, dbserv):
         """Return current extents for group update file."""
         del dbserv
-        return _get_extents(self.file_in_group_opencontext[0])
+        return _get_extents(self.file_in_group_opencontext[self.ddname])
 
     def find_values_ascending(self, valuespec):
         """Yield index file group values for valuespec in ascending order."""
@@ -2087,55 +2093,55 @@ class DPTGroup(_DPTFile):
         try:
             dvcursor.set_option_cursor_posfail_next()
             if valuespec.above_value and valuespec.below_value:
-                dvcursor.position_at_above_value(valuespec)
+                dvcursor.position_at_above_value(valuespec.above_value)
                 while dvcursor.accessible():
                     value = dvcursor.get_current_value_extract_string()
                     if value >= valuespec.below_value:
                         break
                     if valuespec.apply_pattern_and_set_filters_to_value(value):
                         yield value
-                    dvcursor.advance()
+                    dvcursor.advance_no_dup()
             elif valuespec.above_value and valuespec.to_value:
-                dvcursor.position_at_above_value(valuespec)
+                dvcursor.position_at_above_value(valuespec.above_value)
                 while dvcursor.accessible():
                     value = dvcursor.get_current_value_extract_string()
                     if value > valuespec.to_value:
                         break
                     if valuespec.apply_pattern_and_set_filters_to_value(value):
                         yield value
-                    dvcursor.advance()
+                    dvcursor.advance_no_dup()
             elif valuespec.from_value and valuespec.to_value:
-                dvcursor.position_at_from_value(valuespec)
+                dvcursor.position_at_from_value(valuespec.from_value)
                 while dvcursor.accessible():
                     value = dvcursor.get_current_value_extract_string()
                     if value > valuespec.to_value:
                         break
                     if valuespec.apply_pattern_and_set_filters_to_value(value):
                         yield value
-                    dvcursor.advance()
+                    dvcursor.advance_no_dup()
             elif valuespec.from_value and valuespec.below_value:
-                dvcursor.position_at_from_value(valuespec)
+                dvcursor.position_at_from_value(valuespec.from_value)
                 while dvcursor.accessible():
                     value = dvcursor.get_current_value_extract_string()
                     if value >= valuespec.below_value:
                         break
                     if valuespec.apply_pattern_and_set_filters_to_value(value):
                         yield value
-                    dvcursor.advance()
+                    dvcursor.advance_no_dup()
             elif valuespec.above_value:
-                dvcursor.position_at_above_value(valuespec)
+                dvcursor.position_at_above_value(valuespec.above_value)
                 while dvcursor.accessible():
                     value = dvcursor.get_current_value_extract_string()
                     if valuespec.apply_pattern_and_set_filters_to_value(value):
                         yield value
-                    dvcursor.advance()
+                    dvcursor.advance_no_dup()
             elif valuespec.from_value:
-                dvcursor.position_at_from_value(valuespec)
+                dvcursor.position_at_from_value(valuespec.from_value)
                 while dvcursor.accessible():
                     value = dvcursor.get_current_value_extract_string()
                     if valuespec.apply_pattern_and_set_filters_to_value(value):
                         yield value
-                    dvcursor.advance()
+                    dvcursor.advance_no_dup()
             elif valuespec.to_value:
                 dvcursor.position_at_first()
                 while dvcursor.accessible():
@@ -2144,7 +2150,7 @@ class DPTGroup(_DPTFile):
                         break
                     if valuespec.apply_pattern_and_set_filters_to_value(value):
                         yield value
-                    dvcursor.advance()
+                    dvcursor.advance_no_dup()
             elif valuespec.below_value:
                 dvcursor.position_at_first()
                 while dvcursor.accessible():
@@ -2153,99 +2159,99 @@ class DPTGroup(_DPTFile):
                         break
                     if valuespec.apply_pattern_and_set_filters_to_value(value):
                         yield value
-                    dvcursor.advance()
+                    dvcursor.advance_no_dup()
             else:
                 dvcursor.position_at_first()
                 while dvcursor.accessible():
                     value = dvcursor.get_current_value_extract_string()
                     if valuespec.apply_pattern_and_set_filters_to_value(value):
                         yield value
-                    dvcursor.advance()
+                    dvcursor.advance_no_dup()
         finally:
             dvcursor.close_direct_value_cursor(self.file_in_group_opencontext)
 
     def find_values_descending(self, valuespec):
         """Yield index file group values for valuespec in descending order."""
         dvcursor = self.create_group_direct_value_cursor(
-            valuespec, direction=dptapi.CURSOR_DESCENDING
+            valuespec, direction=dptapi.CURSOR_ASCENDING
         )
         try:
             dvcursor.set_option_cursor_posfail_next()
             if valuespec.above_value and valuespec.below_value:
-                dvcursor.position_at_below_value(valuespec)
+                dvcursor.position_at_below_value(valuespec.below_value)
                 while dvcursor.accessible(reverse=True):
                     value = dvcursor.get_current_value_extract_string()
                     if value <= valuespec.above_value:
                         break
                     if valuespec.apply_pattern_and_set_filters_to_value(value):
                         yield value
-                    dvcursor.advance()
+                    dvcursor.advance_no_dup(step=-1)
             elif valuespec.above_value and valuespec.to_value:
-                dvcursor.position_at_to_value(valuespec)
+                dvcursor.position_at_to_value(valuespec.to_value)
                 while dvcursor.accessible(reverse=True):
                     value = dvcursor.get_current_value_extract_string()
                     if value <= valuespec.above_value:
                         break
                     if valuespec.apply_pattern_and_set_filters_to_value(value):
                         yield value
-                    dvcursor.advance()
+                    dvcursor.advance_no_dup(step=-1)
             elif valuespec.from_value and valuespec.to_value:
-                dvcursor.position_at_to_value(valuespec)
+                dvcursor.position_at_to_value(valuespec.to_value)
                 while dvcursor.accessible(reverse=True):
                     value = dvcursor.get_current_value_extract_string()
                     if value < valuespec.from_value:
                         break
                     if valuespec.apply_pattern_and_set_filters_to_value(value):
                         yield value
-                    dvcursor.advance()
+                    dvcursor.advance_no_dup(step=-1)
             elif valuespec.from_value and valuespec.below_value:
-                dvcursor.position_at_below_value(valuespec)
+                dvcursor.position_at_below_value(valuespec.below_value)
                 while dvcursor.accessible(reverse=True):
                     value = dvcursor.get_current_value_extract_string()
                     if value < valuespec.from_value:
                         break
                     if valuespec.apply_pattern_and_set_filters_to_value(value):
                         yield value
-                    dvcursor.advance()
+                    dvcursor.advance_no_dup(step=-1)
             elif valuespec.above_value:
-                dvcursor.position_at_first()
+                dvcursor.position_at_last()
                 while dvcursor.accessible(reverse=True):
                     value = dvcursor.get_current_value_extract_string()
                     if value <= valuespec.above_value:
                         break
                     if valuespec.apply_pattern_and_set_filters_to_value(value):
                         yield value
-                    dvcursor.advance()
+                    dvcursor.advance_no_dup(step=-1)
             elif valuespec.from_value:
-                dvcursor.position_at_first()
+                dvcursor.position_at_last()
                 while dvcursor.accessible(reverse=True):
                     value = dvcursor.get_current_value_extract_string()
                     if value < valuespec.from_value:
                         break
                     if valuespec.apply_pattern_and_set_filters_to_value(value):
                         yield value
-                    dvcursor.advance()
+                    dvcursor.advance_no_dup(step=-1)
             elif valuespec.to_value:
-                dvcursor.position_at_to_value(valuespec)
+                dvcursor.position_at_to_value(valuespec.to_value)
                 while dvcursor.accessible(reverse=True):
                     value = dvcursor.get_current_value_extract_string()
                     if valuespec.apply_pattern_and_set_filters_to_value(value):
                         yield value
-                    dvcursor.advance()
+                    dvcursor.advance_no_dup(step=-1)
             elif valuespec.below_value:
-                dvcursor.position_at_below_value(valuespec)
+                dvcursor.position_at_below_value(valuespec.below_value)
                 while dvcursor.accessible(reverse=True):
                     value = dvcursor.get_current_value_extract_string()
                     if valuespec.apply_pattern_and_set_filters_to_value(value):
                         yield value
-                    dvcursor.advance()
+                    dvcursor.advance_no_dup(step=-1)
             else:
-                dvcursor.position_at_first()
+                dvcursor.position_at_last()
                 while dvcursor.accessible(reverse=True):
                     value = dvcursor.get_current_value_extract_string()
                     if valuespec.apply_pattern_and_set_filters_to_value(value):
                         yield value
-                    dvcursor.advance()
+                    dvcursor.advance_no_dup(step=-1)
         finally:
             dvcursor.close_direct_value_cursor(self.file_in_group_opencontext)
 
@@ -2259,42 +2265,158 @@ class DPTGroup(_DPTFile):
             direction,
         )
 
+    def get_primary_record(self, key):
+        """Return (key[0], value) or None given the record number in key.
+
+        key is tuple(<record number>, <opencontext in file group>).
+        """
+        if key is None:
+            return None
+        index, key = key
+        foundset = self.file_in_group_opencontext[index].FindRecords(
+            self._dbe.APIFindSpecification(self._dbe.FD_SINGLEREC, key)
+        )
+        try:
+            rscursor = foundset.OpenCursor()
+            try:
+                if rscursor.Accessible():
+                    return (
+                        key,
+                        self.join_primary_field_occurrences(
+                            rscursor.AccessCurrentRecordForRead()
+                        ),
+                    )
+                return None
+            finally:
+                foundset.CloseCursor(rscursor)
+        finally:
+            self.file_in_group_opencontext[index].DestroyRecordSet(foundset)
+
 
 class GroupDVCursor:
     """Set of direct value cursors on each file in a file group."""
 
     def __init__(self, opencontexts, findvaluespec, direction):
         """Create dvcursor on each context in opencontexts."""
-        self.dvcursors = {}
-        for item, context in enumerate(opencontexts):
-            self.dvcursors[item] = context.OpenDirectValueCursor(
+        self._dvcursors = {}
+        for item, context in opencontexts.items():
+            self._dvcursors[item] = context.OpenDirectValueCursor(
                 findvaluespec, direction
             )
-        self.dvcursor_values = {}
-        self.__selected_cursor = None
-        self.__current_value = None
+        self.__files_at_index_value = {}
+        self._selected_cursor_index = None
+        self._current_value = None
 
     @property
     def selected_cursor(self):
         """Return the selected direct value cursor for the file group."""
-        return self.dvcursors[self.__selected_cursor]
+        return self._dvcursors[self._selected_cursor_index]
+
+    @property
+    def selected_cursor_index(self):
+        """Return index of selected direct value cursor in group."""
+        return self._selected_cursor_index
 
     def get_current_value_extract_string(self):
         """Return current value string of selected direct value cursor."""
-        self.__current_value = (
+        self._current_value = (
             self.selected_cursor.GetCurrentValue().ExtractString()
         )
-        return self.__current_value
+        return self._current_value
 
     def set_option_cursor_posfail_next(self):
         """Set CURSOR_POSFAIL_NEXT for file group direct value cursors."""
-        for dvcursor in self.dvcursors.values():
+        for dvcursor in self._dvcursors.values():
             dvcursor.SetOptions(dptapi.CURSOR_POSFAIL_NEXT)
 
     def close_direct_value_cursor(self, opencontexts):
         """Close direct value cursors on opencontexts for file group."""
-        for item, context in enumerate(opencontexts):
-            context.CloseDirectValueCursor(self.dvcursors[item])
+        for item, context in opencontexts.items():
+            context.CloseDirectValueCursor(self._dvcursors[item])
+
+    def __get_dvcursor_initial_values(self):
+        """Set initial values of file group direct value cursors."""
+        files_at_index_value = self.__files_at_index_value
+        files_at_index_value.clear()
+        for item, dvcursor in self._dvcursors.items():
+            if dvcursor.Accessible():
+                value = dvcursor.GetCurrentValue().ExtractString()
+                files_at_index_value.setdefault(value, set()).add(item)
+
+    def position_at_above_value(self, above_value):
+        """Position all direct value cursors above above_value."""
+        api_field_value = dptapi.APIFieldValue(above_value)
+        for dvcursor in self._dvcursors.values():
+            dvcursor.SetOptions(dptapi.CURSOR_POSFAIL_NEXT)
+            dvcursor.SetPosition(api_field_value)
+            dvcursor.SetOptions(dptapi.CURSOR_DEFOPTS)
+            if dvcursor.Accessible():
+                if dvcursor.GetCurrentValue().ExtractString() == above_value:
+                    dvcursor.Advance()
+        self.__get_dvcursor_initial_values()
+
+    def position_at_from_value(self, from_value):
+        """Position all direct value cursors at from_value."""
+        api_field_value = dptapi.APIFieldValue(from_value)
+        for dvcursor in self._dvcursors.values():
+            dvcursor.SetPosition(api_field_value)
+        self.__get_dvcursor_initial_values()
+
+    def position_at_first(self):
+        """Position all direct value cursors at first value."""
+        for dvcursor in self._dvcursors.values():
+            dvcursor.GotoFirst()
+        self.__get_dvcursor_initial_values()
+
+    def position_at_below_value(self, below_value):
+        """Position all direct value cursors below below_value."""
+        api_field_value = dptapi.APIFieldValue(below_value)
+        for dvcursor in self._dvcursors.values():
+            dvcursor.SetOptions(dptapi.CURSOR_POSFAIL_PREV)
+            dvcursor.SetPosition(api_field_value)
+            dvcursor.SetOptions(dptapi.CURSOR_DEFOPTS)
+            if dvcursor.Accessible():
+                if dvcursor.GetCurrentValue().ExtractString() >= below_value:
+                    dvcursor.Advance(-1)
+        self.__get_dvcursor_initial_values()
+
+    def position_at_to_value(self, to_value):
+        """Position all direct value cursors at to_value."""
+        api_field_value = dptapi.APIFieldValue(to_value)
+        for dvcursor in self._dvcursors.values():
+            dvcursor.SetPosition(api_field_value)
+            if dvcursor.Accessible():
+                if dvcursor.GetCurrentValue().ExtractString() > to_value:
+                    dvcursor.Advance(-1)
+        self.__get_dvcursor_initial_values()
+
+    def position_at_last(self):
+        """Position all direct value cursors at last value."""
+        for dvcursor in self._dvcursors.values():
+            dvcursor.GotoLast()
+        self.__get_dvcursor_initial_values()
+
+    def set_restriction_lo_limit(self, fieldvalue, include):
+        """Set low limit for file group direct value cursors."""
+        for dvcursor in self._dvcursors.values():
+            dvcursor.SetRestriction_LoLimit(fieldvalue, include)
+
+    def set_position(self, fieldvalue):
+        """Position all direct value cursors at fieldvalue.
+
+        fieldvlue must be a dptapi.APIFieldValue instance.
+
+        """
+        for dvcursor in self._dvcursors.values():
+            dvcursor.SetOptions(dptapi.CURSOR_POSFAIL_REMAIN)
+            dvcursor.SetPosition(fieldvalue)
+            dvcursor.SetOptions(dptapi.CURSOR_DEFOPTS)
+        self.__get_dvcursor_initial_values()
+
+    def set_restriction_pattern(self, pattern):
+        """Set pattern for file group direct value cursors."""
+        for dvcursor in self._dvcursors.values():
+            dvcursor.SetRestriction_Pattern(pattern)
 
     def accessible(self, reverse=False):
         """Select first accessible cursor in order and return status.
@@ -2304,95 +2426,60 @@ class GroupDVCursor:
         reverse is passed as reverse argument to sorted().
 
         """
-        dvcursors = self.dvcursors
-        dvcursor_values = self.dvcursor_values
-        values = sorted(dvcursor_values, reverse=reverse)
+        dvcursors = self._dvcursors
+        files_at_index_value = self.__files_at_index_value
+        values = sorted(files_at_index_value, reverse=reverse)
         for value in values:
-            for item in dvcursor_values[value]:
+            for item in sorted(files_at_index_value[value], reverse=reverse):
                 if dvcursors[item].Accessible():
-                    self.__selected_cursor = item
+                    self._selected_cursor_index = item
                     return True
-        self.__selected_cursor = None
+        self._selected_cursor_index = None
         return False
 
-    def advance(self):
-        """Advance the direct value cursors at the current value.
+    def advance(self, step=1):
+        """Advance the direct value cursors at the current value by step.
+
+        Each value is selected for each of the files which have references
+        by the value.  See advance_no_dup() for alternative.
 
         Any direct value cursors which become inaccessible while advancing
         are dropped from the dict of cursors by value.  These remain in
         the full dict for eventual closure.
 
         """
-        dvcursors = self.dvcursors
-        dvcursor_values = self.dvcursor_values
-        current_value_dvcursors = dvcursor_values.pop(self.__current_value)
+        if step > 0:
+            self.position_at_above_value(self._current_value)
+        elif step < 0:
+            self.position_at_below_value(self._current_value)
+        else:
+            self.set_position(self._current_value)
+
+    def advance_no_dup(self, step=1):
+        """Advance the direct value cursors at the current value by step.
+
+        Each value is selected once ignoring the number of files which
+        have references by the value.  See advance() for alternative.
+
+        Any direct value cursors which become inaccessible while advancing
+        are dropped from the dict of cursors by value.  These remain in
+        the full dict for eventual closure.
+
+        """
+        dvcursors = self._dvcursors
+        files_at_index_value = self.__files_at_index_value
+        current_value_dvcursors = files_at_index_value.pop(self._current_value)
         for item in current_value_dvcursors:
             dvcursor = dvcursors[item]
             if dvcursor.Accessible():
-                dvcursor.Advance()
+                dvcursor.Advance(step)
                 if dvcursor.Accessible():
                     value = dvcursor.GetCurrentValue().ExtractString()
-                    dvcursor_values.setdefault(value, set()).add(item)
+                    files_at_index_value.setdefault(value, set()).add(item)
 
-    def __get_dvcursor_initial_values(self):
-        """Set initial values of file group direct value cursors."""
-        dvcursor_values = self.dvcursor_values
-        for item, dvcursor in self.dvcursors.items():
-            if dvcursor.Accessible():
-                value = dvcursor.GetCurrentValue().ExtractString()
-                dvcursor_values.setdefault(value, set()).add(item)
-
-    def position_at_above_value(self, valuespec):
-        """Position all direct value cursors above valuespec.above_value."""
-        api_field_value = dptapi.APIFieldValue(valuespec.above_value)
-        for dvcursor in self.dvcursors.values():
-            dvcursor.SetPosition(api_field_value)
-            if dvcursor.Accessible():
-                if (
-                    dvcursor.GetCurrentValue().ExtractString()
-                    == valuespec.above_value
-                ):
-                    dvcursor.Advance()
-        self.__get_dvcursor_initial_values()
-
-    def position_at_from_value(self, valuespec):
-        """Position all direct value cursors at valuespec.above_value."""
-        api_field_value = dptapi.APIFieldValue(valuespec.from_value)
-        for dvcursor in self.dvcursors.values():
-            dvcursor.SetPosition(api_field_value)
-        self.__get_dvcursor_initial_values()
-
-    def position_at_first(self):
-        """Position all direct value cursors at first value."""
-        for dvcursor in self.dvcursors.values():
-            dvcursor.GotoFirst()
-        self.__get_dvcursor_initial_values()
-
-    def position_at_below_value(self, valuespec):
-        """Position all direct value cursors below valuespec.below_value."""
-        api_field_value = dptapi.APIFieldValue(valuespec.below_value)
-        for dvcursor in self.dvcursors.values():
-            dvcursor.SetPosition(api_field_value)
-            if dvcursor.Accessible():
-                if (
-                    dvcursor.GetCurrentValue().ExtractString()
-                    >= valuespec.below_value
-                ):
-                    dvcursor.Advance()
-        self.__get_dvcursor_initial_values()
-
-    def position_at_to_value(self, valuespec):
-        """Position all direct value cursors below valuespec.below_value."""
-        api_field_value = dptapi.APIFieldValue(valuespec.to_value)
-        for dvcursor in self.dvcursors.values():
-            dvcursor.SetPosition(api_field_value)
-            if dvcursor.Accessible():
-                if (
-                    dvcursor.GetCurrentValue().ExtractString()
-                    > valuespec.to_value
-                ):
-                    dvcursor.Advance()
-        self.__get_dvcursor_initial_values()
+    def get_filenames_at_index_value(self, value):
+        """Return short names of group files currently at index value."""
+        return self.__files_at_index_value[value]
 
 
 class Cursor(cursor.Cursor):
@@ -2455,7 +2542,25 @@ class Cursor(cursor.Cursor):
                 self._fieldname, self._dbset.primary
             )
             if fieldname == self._dbset.primary:
-                self._cursor = _CursorRecordSet(
+                if self._dbset.opencontext.IsGroupContext():
+                    self._cursor = _CursorGroupRecordSet(
+                        self._dbset.file_in_group_opencontext,
+                        self._dbset.opencontext,
+                        fieldname,
+                        self._dbset.primary,
+                        keyrange=self._keyrange,
+                        recordset=self.recordset,
+                    )
+                else:
+                    self._cursor = _CursorRecordSet(
+                        self._dbset.opencontext,
+                        fieldname,
+                        self._dbset.primary,
+                        keyrange=self._keyrange,
+                        recordset=self.recordset,
+                    )
+            elif not self._dbset.opencontext.IsGroupContext():
+                self._cursor = _CursorDirectValueRecordSet(
                     self._dbset.opencontext,
                     fieldname,
                     self._dbset.primary,
@@ -2463,7 +2568,8 @@ class Cursor(cursor.Cursor):
                     recordset=self.recordset,
                 )
             else:
-                self._cursor = _CursorDirectValueRecordSet(
+                self._cursor = _CursorGroupDirectValueRecordSet(
+                    self._dbset.file_in_group_opencontext,
                     self._dbset.opencontext,
                     fieldname,
                     self._dbset.primary,
@@ -2606,11 +2712,14 @@ class Cursor(cursor.Cursor):
         recalculated.
 
         """
+        # Cannot know how to regenerate recordset argument in __init__() call.
+        if self.recordset is not None:
+            return
         # Allow for False meaning not yet used.
         self._create_cursor()
 
         if self._cursor:
-            self._cursor.refresh_recordset_keep_position(self._fieldname)
+            self._cursor.refresh_recordset_keep_position()
 
     def setat(self, record):
         """Position cursor at record. Then return current record (or None).
@@ -2654,19 +2763,11 @@ class Cursor(cursor.Cursor):
         )
 
     def get_unique_primary_for_index_key(self, key):
-        """Return the record number on primary table given key on index."""
+        """Return record reference on primary table given key on index."""
+        # Allow for False meaning not yet used.
         self._create_cursor()
-        foundset = self._cursor.foundset_field_equals_value(key)
-        rscursor = foundset.recordset.OpenCursor()
-        try:
-            if rscursor.Accessible():
-                recno = rscursor.LastAdvancedRecNum()
-            else:
-                recno = None
-        finally:
-            foundset.recordset.CloseCursor(rscursor)
-            foundset.close()
-        return recno
+
+        return self._cursor.get_unique_primary_for_index_key(key)
 
 
 # This is the DPT version of the cursor used in other database interfaces
@@ -2752,14 +2853,12 @@ class _CursorDPT:
         dptfieldname,
         dptprimaryfieldname,
         keyrange=None,
-        recordset=None,
     ):
-        del keyrange, recordset
+        del keyrange
 
         # Introduction of DataClient.refresh_cursor method in solentware_grid
         # package may force _foundset to be implementaed as a list to avoid
         # time problems positioning cursor somewhere in a large foundset.
-        self.dvcursor = None
         self._rscursor = None
 
         # self._foundset is over-used but currently safe and resolving this
@@ -2771,24 +2870,22 @@ class _CursorDPT:
         self._foundset = None
 
         self._delete_foundset_on_close_cursor = True
-
         if not isinstance(dptdb, dptapi.APIDatabaseFileContext):
             msg = " ".join(
                 [
                     "The dptdb argument must be a",
-                    "".join([dptapi.APIDatabaseFileContext.__name__, ","]),
-                    "or a subclass, instance.",
+                    dptapi.APIDatabaseFileContext.__name__,
+                    "instance.",
                 ]
             )
             raise DatabaseError(msg)
-
         self.dptdb = dptdb
         self.dptfieldname = dptfieldname
         self._dptprimaryfieldname = dptprimaryfieldname
 
     @property
     def table_connection(self):
-        """Return OpenContext object for cursor."""
+        """Return OpenContext, or tuple of OpenContexts for file group."""
         return self.dptdb
 
     @property
@@ -2808,14 +2905,11 @@ class _CursorDPT:
 
     def close(self):
         """Close the cursor."""
-        if self.dvcursor:
-            self.dptdb.CloseDirectValueCursor(self.dvcursor)
         if self._foundset:
             if self._foundset.recordset and self._rscursor:
                 self._foundset.recordset.CloseCursor(self._rscursor)
             if self._delete_foundset_on_close_cursor:
                 self._foundset.close()
-        self.dvcursor = None
         self._rscursor = None
         self._foundset = None
         self.dptdb = None
@@ -2823,18 +2917,20 @@ class _CursorDPT:
     def _get_keep_position_key(self):
         """Return foundset key at which cursor should be repositioned."""
         if self._foundset:
-            key = self._rscursor.LastAdvancedRecNum()
+            key = self._get_record_key(self._rscursor)
             self._foundset.recordset.CloseCursor(self._rscursor)
             self._foundset.close()
         else:
-            key = -1  # (first + last) < key * 2
+            key = None
         return key
 
-    def _refresh_recordset_keep_position(self, key):
+    def _refresh_recordset_keep_position_file(self, key):
         """Rebuild recordset and retain current cursor position."""
         self._rscursor = self._foundset.recordset.OpenCursor()
         rscursor = self._rscursor
         rscursor.GotoLast()
+        if key is None:
+            return
         last = rscursor.LastAdvancedRecNum()
         rscursor.GotoFirst()
         first = rscursor.LastAdvancedRecNum()
@@ -2858,6 +2954,40 @@ class _CursorDPT:
             self._rscursor = self._foundset.OpenCursor()
             self._rscursor.GotoLast()
 
+    def _refresh_recordset_keep_position_group(self, key):
+        """Rebuild recordset and retain current cursor position."""
+        self._rscursor = self._foundset.recordset.OpenCursor()
+        rscursor = self._rscursor
+        rscursor.GotoLast()
+        if key is None:
+            return
+        target_context, target_recnum = key
+        while True:
+            if not rscursor.Accessible():
+                self._foundset.recordset.CloseCursor(rscursor)
+                self._rscursor = self._foundset.OpenCursor()
+                self._rscursor.GotoFirst()
+                return
+            last = rscursor.LastAdvancedFileContext().GetShortName()
+            if target_context == last:
+                break
+            if target_context < last:
+                return
+            # Quicker to count file records and advance by that?
+            rscursor.Advance(-1)
+        while True:
+            if not rscursor.Accessible():
+                self._foundset.recordset.CloseCursor(rscursor)
+                self._rscursor = self._foundset.OpenCursor()
+                self._rscursor.GotoFirst()
+                return
+            if target_recnum <= rscursor.LastAdvancedRecNum():
+                return
+            rscursor.Advance(-1)
+        self._foundset.recordset.CloseCursor(rscursor)
+        self._rscursor = self._foundset.OpenCursor()
+        self._rscursor.GotoFirst()
+
     def set(self, key):
         """Set cursor position at key and return record.
 
@@ -2865,18 +2995,15 @@ class _CursorDPT:
         """
         rscursor = self._rscursor
         try:
-            pos = rscursor.LastAdvancedRecNum()
+            pos = self._get_record_key(rscursor)
             if pos > key:
                 adv = -1
             else:  # adv will not be used if key == pos.
                 adv = 1
             while rscursor.Accessible():
-                if key == rscursor.LastAdvancedRecNum():
+                if key == self._get_record_key(rscursor):
                     record = self._rscursor.AccessCurrentRecordForRead()
-                    return (
-                        record.RecNum(),
-                        self.join_primary_field_occs(record),
-                    )
+                    return (key, self.join_primary_field_occs(record))
                 rscursor.Advance(adv)
         except AttributeError:
             if rscursor is None:
@@ -3023,6 +3150,13 @@ class _CursorDPT:
                 value.append(valueocc().ExtractString())
         return "".join(value) or repr("")
 
+    def _get_record_key(self, rscursor):
+        """Return the last advanced record identifier.
+
+        This method is overridden in _CursorGroup*RecordSet classes.
+        """
+        return rscursor.LastAdvancedRecNum()
+
 
 class _CursorRecordSet(_CursorDPT):
     """An APIRecordSetCursor on a record set.
@@ -3050,27 +3184,35 @@ class _CursorRecordSet(_CursorDPT):
 
     def first(self):
         """Position cursor at first record and return it."""
+        rscursor = self._rscursor
         try:
-            self._rscursor.GotoFirst()
-            if not self._rscursor.Accessible():
+            rscursor.GotoFirst()
+            if not rscursor.Accessible():
                 return None
-            record = self._rscursor.AccessCurrentRecordForRead()
-            return (record.RecNum(), self.join_primary_field_occs(record))
+            record = rscursor.AccessCurrentRecordForRead()
+            return (
+                self._get_record_key(rscursor),
+                self.join_primary_field_occs(record),
+            )
         except AttributeError:
-            if self._rscursor is None:
+            if rscursor is None:
                 return None
             raise
 
     def last(self):
         """Position cursor at last record and return it."""
+        rscursor = self._rscursor
         try:
-            self._rscursor.GotoLast()
-            if not self._rscursor.Accessible():
+            rscursor.GotoLast()
+            if not rscursor.Accessible():
                 return None
-            record = self._rscursor.AccessCurrentRecordForRead()
-            return (record.RecNum(), self.join_primary_field_occs(record))
+            record = rscursor.AccessCurrentRecordForRead()
+            return (
+                self._get_record_key(rscursor),
+                self.join_primary_field_occs(record),
+            )
         except AttributeError:
-            if self._rscursor is None:
+            if rscursor is None:
                 return None
             raise
 
@@ -3082,7 +3224,7 @@ class _CursorRecordSet(_CursorDPT):
             if rscursor.Accessible():
                 record = rscursor.AccessCurrentRecordForRead()
                 return (
-                    record.RecNum(),
+                    self._get_record_key(rscursor),
                     self.join_primary_field_occs(record),
                 )
         except AttributeError:
@@ -3109,7 +3251,7 @@ class _CursorRecordSet(_CursorDPT):
             if rscursor.Accessible():
                 record = rscursor.AccessCurrentRecordForRead()
                 return (
-                    record.RecNum(),
+                    self._get_record_key(rscursor),
                     self.join_primary_field_occs(record),
                 )
         except AttributeError:
@@ -3127,13 +3269,7 @@ class _CursorRecordSet(_CursorDPT):
 
         return None
 
-    # Add the fieldname argument for compatibility between the Cursor and
-    # _DPTRecordSet use of _CursrDPT.
-    # The create_recordsetbase_cursor() instantiations of _CursorDPT do
-    # not expect to be informed of external database updates.  The Cursor
-    # instantiations do expect this which is why create_cursor() is able
-    # to pass fieldname to _CursorDPT.
-    def refresh_recordset_keep_position(self, fieldname):
+    def refresh_recordset_keep_position(self):
         """Rebuild recordset and retain current cursor position.
 
         Record insertion, deletion, or amendment, may have changed the
@@ -3141,9 +3277,12 @@ class _CursorRecordSet(_CursorDPT):
         cursor as close as possible to it's current position in the
         new record population.
         """
+        # Cannot know how to regenerate recordset argument in __init__() call.
+        if not self._delete_foundset_on_close_cursor:
+            return
         key = self._get_keep_position_key()
-        self._foundset = self.dptdb.foundset_all_records(fieldname)
-        self._refresh_recordset_keep_position(key)
+        self._foundset = self.foundset_all_records()
+        self._refresh_recordset_keep_position_file(key)
 
     def set_range(self, key):
         """Restrict cursor to key range and return first matching record.
@@ -3167,80 +3306,129 @@ class _CursorRecordSet(_CursorDPT):
         foundset = self.foundset_records_before_record_number(record[0])
         count = foundset.recordset.Count()
         foundset.close()
-        return count
+        return count + 1
 
     def get_record_at_position(self, position=None, partial=None):
         """Return record for positionth record in file or None."""
         del partial
-        backwardscan = bool(position < 0)
-
-        # it is simpler, and just as efficient, to do forward scans always
         foundset = self.foundset_all_records()
-        recordcount = foundset.recordset.Count()
-        if backwardscan:
-            position = recordcount + position
-        rscursor = foundset.recordset.OpenCursor()
-        if position > recordcount:
-            if backwardscan:
-                rscursor.GotoFirst()
+        try:
+            recordcount = foundset.recordset.Count()
+            if position >= recordcount:
+                return None
+            if position + recordcount < 0:
+                return None
+            if position < 0:
+                position += recordcount
+                if position * 2 > recordcount:
+                    direction = -1
+                    position += recordcount
+                else:
+                    direction = 1
             else:
-                rscursor.GotoLast()
-            if not rscursor.Accessible():
-                foundset.recordset.CloseCursor(rscursor)
-                foundset.close()
-                return None
-            current = rscursor.AccessCurrentRecordForRead()
-            record = (
-                current.RecNum(),
-                self.join_primary_field_occs(current),
-            )
-            foundset.recordset.CloseCursor(rscursor)
-            foundset.close()
-            return record
-        rscursor.GotoLast()
-        if not rscursor.Accessible():
-            foundset.recordset.CloseCursor(rscursor)
-            foundset.close()
-            return None
-        # highrecnum = rscursor.LastAdvancedRecNum()
-        foundset.recordset.CloseCursor(rscursor)
-        foundset.close()
-        foundset = self.foundset_records_before_record_number(position)
-        recordcount = foundset.recordset.Count()
-        if recordcount > position:
+                direction = 1
+            offset = 1
             rscursor = foundset.recordset.OpenCursor()
-            rscursor.GotoLast()
-            if not rscursor.Accessible():
+            try:
+                if direction > 0:
+                    rscursor.GotoFirst()
+                else:
+                    rscursor.GotoLast()
+                while offset <= position:
+                    if not rscursor.Accessible():
+                        return None
+                    offset += 1
+                    rscursor.Advance(direction)
+                if not rscursor.Accessible():
+                    return None
+                current = rscursor.AccessCurrentRecordForRead()
+                return (
+                    self._get_record_key(rscursor),
+                    self.join_primary_field_occs(current),
+                )
+            finally:
                 foundset.recordset.CloseCursor(rscursor)
-                foundset.close()
-                return None
-            current = rscursor.AccessCurrentRecordForRead()
-            record = (
-                current.RecNum(),
-                self.join_primary_field_occs(current),
-            )
-            foundset.recordset.CloseCursor(rscursor)
+        finally:
             foundset.close()
-            return record
-        foundset.close()
-        foundset = self.foundset_records_not_before_record_number(position)
-        rscursor = foundset.recordset.OpenCursor()
-        rscursor.GotoFirst()
-        while recordcount < position:
-            if not rscursor.Accessible():
-                foundset.recordset.CloseCursor(rscursor)
-                foundset.close()
-                return None
-            rscursor.Advance(1)
-            recordcount += 1
-        current = rscursor.AccessCurrentRecordForRead()
-        record = (
-            current.RecNum(),
-            self.join_primary_field_occs(current),
+
+
+class _CursorGroupRecordSet(_CursorRecordSet):
+    """An APIRecordSetCursor on a record set for a group.
+
+    A cursor implemented as a DPT record set cursor for access in record
+    number order.
+
+    This class and its methods support the Cursor class in this module and may
+    not be appropriate in other contexts.
+    """
+
+    def __init__(self, group_contexts, *args, **kwargs):
+        """Delegate to superclass then do group recordset cursor setup."""
+        super().__init__(*args, **kwargs)
+        for item in group_contexts.values():
+            if not isinstance(item, dptapi.APIDatabaseFileContext):
+                msg = " ".join(
+                    [
+                        "The group_contexts argument must be an iterable of",
+                        dptapi.APIDatabaseFileContext.__name__,
+                        "instances.",
+                    ]
+                )
+                raise DatabaseError(msg)
+        self._group_contexts = group_contexts
+
+    def _get_record_key(self, rscursor):
+        """Override and return the last advanced record identifier."""
+        return (
+            rscursor.LastAdvancedFileContext().GetShortName(),
+            rscursor.LastAdvancedRecNum(),
         )
-        foundset.recordset.CloseCursor(rscursor)
-        foundset.close()
-        return record
+
+    def get_position_of_record(self, record, partial=None):
+        """Override and return position of record in file or 0 (zero)."""
+        del partial
+        recordname = record[0][0]
+        count = 0
+        for name, context in sorted(self._group_contexts.items()):
+            if name < recordname:
+                foundset = context.FindRecords(
+                    dptapi.APIFindSpecification(
+                        self.dptfieldname,
+                        dptapi.FD_ALLRECS,
+                        dptapi.APIFieldValue(""),
+                    )
+                )
+                try:
+                    count += foundset.Count()
+                finally:
+                    context.DestroyRecordSet(foundset)
+            elif name == recordname:
+                foundset = context.FindRecords(
+                    dptapi.APIFindSpecification(
+                        dptapi.FD_NOT_POINT, record[0][1]
+                    )
+                )
+                try:
+                    count += foundset.Count()
+                finally:
+                    context.DestroyRecordSet(foundset)
+                return count + 1
+        return 0
+
+    def refresh_recordset_keep_position(self):
+        """Rebuild recordset and retain current cursor position.
+
+        Record insertion, deletion, or amendment, may have changed the
+        set of records which should be on the foundset.  Reset the
+        cursor as close as possible to it's current position in the
+        new record population.
+        """
+        # Cannot know how to regenerate recordset argument in __init__() call.
+        if not self._delete_foundset_on_close_cursor:
+            return
+        key = self._get_keep_position_key()
+        self._foundset = self.foundset_all_records()
+        self._refresh_recordset_keep_position_group(key)
 
 
 class _CursorDirectValueRecordSet(_CursorDPT):
@@ -3254,12 +3442,17 @@ class _CursorDirectValueRecordSet(_CursorDPT):
     not be appropriate in other contexts.
     """
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, recordset=None, **kwargs):
         """Delegate to superclass then do direct value cursor setup."""
         super().__init__(*args, **kwargs)
         if self._dptprimaryfieldname == self.dptfieldname:
             raise DatabaseError(
                 "Cannot create Direct Value cursor for non-ordered field"
+            )
+        if recordset is not None:
+            raise DatabaseError(
+                self.__class__.__name__
+                + " does not support arbitrary recordsets"
             )
 
         # A record set cursor managed by a direct value cursor.
@@ -3269,16 +3462,22 @@ class _CursorDirectValueRecordSet(_CursorDPT):
         self.dvcursor.SetDirection(dptapi.CURSOR_ASCENDING)
         self._first_by_value()
 
+    def close(self):
+        """Close the cursor."""
+        if self.dvcursor:
+            self.dptdb.CloseDirectValueCursor(self.dvcursor)
+        self.dvcursor = None
+        super().close()
+
     def first(self):
         """Position cursor at first record and return it."""
         if self.dvcursor is None:
             return None
         self._new_value_context()
         self._first_by_value()
-        record = self._rscursor.AccessCurrentRecordForRead()
         return (
             self.dvcursor.GetCurrentValue().ExtractString(),
-            record.RecNum(),
+            self._rscursor.LastAdvancedRecNum(),
         )
 
     def last(self):
@@ -3287,44 +3486,42 @@ class _CursorDirectValueRecordSet(_CursorDPT):
             return None
         self._new_value_context()
         self._last_by_value()
-        record = self._rscursor.AccessCurrentRecordForRead()
         return (
             self.dvcursor.GetCurrentValue().ExtractString(),
-            record.RecNum(),
+            self._rscursor.LastAdvancedRecNum(),
         )
 
     def next(self):
         """Position cursor at next record and return it."""
+        dvcursor = self.dvcursor
         rscursor = self._rscursor
         try:
             rscursor.Advance(1)
             if rscursor.Accessible():
-                record = rscursor.AccessCurrentRecordForRead()
                 return (
-                    self.dvcursor.GetCurrentValue().ExtractString(),
-                    record.RecNum(),
+                    dvcursor.GetCurrentValue().ExtractString(),
+                    rscursor.LastAdvancedRecNum(),
                 )
         except AttributeError:
             if rscursor is None:
                 return None
             raise
-        while not self._rscursor.Accessible():
+        while not rscursor.Accessible():
             self.dvcursor.Advance(1)
-            if self.dvcursor.Accessible():
-                self._foundset.recordset.CloseCursor(self._rscursor)
-                self._foundset.close()
-                self._foundset = self.foundset_field_equals_value(
-                    self.dvcursor.GetCurrentValue()
-                )
-                self._rscursor = self._foundset.recordset.OpenCursor()
-                if self._rscursor.Accessible():
-                    record = self._rscursor.AccessCurrentRecordForRead()
-                    return (
-                        self.dvcursor.GetCurrentValue().ExtractString(),
-                        record.RecNum(),
-                    )
-            else:
+            if not self.dvcursor.Accessible():
                 break
+            self._foundset.recordset.CloseCursor(rscursor)
+            self._foundset.close()
+            self._foundset = self.foundset_field_equals_value(
+                dvcursor.GetCurrentValue()
+            )
+            self._rscursor = self._foundset.recordset.OpenCursor()
+            rscursor = self._rscursor
+            if rscursor.Accessible():
+                return (
+                    dvcursor.GetCurrentValue().ExtractString(),
+                    rscursor.LastAdvancedRecNum(),
+                )
         # No more records for current position of direct value cursor
         self._new_value_context()
         self._last_by_value()
@@ -3333,50 +3530,43 @@ class _CursorDirectValueRecordSet(_CursorDPT):
 
     def prev(self):
         """Position cursor at previous record and return it."""
+        dvcursor = self.dvcursor
         rscursor = self._rscursor
         try:
             rscursor.Advance(-1)
             if rscursor.Accessible():
-                record = rscursor.AccessCurrentRecordForRead()
                 return (
-                    self.dvcursor.GetCurrentValue().ExtractString(),
-                    record.RecNum(),
+                    dvcursor.GetCurrentValue().ExtractString(),
+                    rscursor.LastAdvancedRecNum(),
                 )
         except AttributeError:
             if rscursor is None:
                 return None
             raise
-        while not self._rscursor.Accessible():
+        while not rscursor.Accessible():
             self.dvcursor.Advance(-1)
-            if self.dvcursor.Accessible():
-                self._foundset.recordset.CloseCursor(self._rscursor)
-                self._foundset.close()
-                self._foundset = self.foundset_field_equals_value(
-                    self.dvcursor.GetCurrentValue()
-                )
-                self._rscursor = self._foundset.recordset.OpenCursor()
-                self._rscursor.GotoLast()
-                if self._rscursor.Accessible():
-                    record = self._rscursor.AccessCurrentRecordForRead()
-                    return (
-                        self.dvcursor.GetCurrentValue().ExtractString(),
-                        record.RecNum(),
-                    )
-            else:
+            if not self.dvcursor.Accessible():
                 break
+            self._foundset.recordset.CloseCursor(rscursor)
+            self._foundset.close()
+            self._foundset = self.foundset_field_equals_value(
+                dvcursor.GetCurrentValue()
+            )
+            self._rscursor = self._foundset.recordset.OpenCursor()
+            rscursor = self._rscursor
+            rscursor.GotoLast()
+            if rscursor.Accessible():
+                return (
+                    dvcursor.GetCurrentValue().ExtractString(),
+                    rscursor.LastAdvancedRecNum(),
+                )
         # No more records for current position of direct value cursor
         self._new_value_context()
         self._first_by_value()
 
         return None
 
-    # Add the fieldname argument for compatibility between the Cursor and
-    # _DPTRecordSet use of _CursrDPT.
-    # The create_recordsetbase_cursor() instantiations of _CursorDPT do
-    # not expect to be informed of external database updates.  The Cursor
-    # instantiations do expect this which is why create_cursor() is able
-    # to pass fieldname to _CursorDPT.
-    def refresh_recordset_keep_position(self, fieldname):
+    def refresh_recordset_keep_position(self):
         """Rebuild recordset and retain current cursor position.
 
         Record insertion, deletion, or amendment, may have changed the
@@ -3384,7 +3574,6 @@ class _CursorDirectValueRecordSet(_CursorDPT):
         cursor as close as possible to it's current position in the
         new record population.
         """
-        del fieldname
         key = self._get_keep_position_key()
         if self.dvcursor is not None:
             self._foundset = self.foundset_field_equals_value(
@@ -3398,7 +3587,7 @@ class _CursorDirectValueRecordSet(_CursorDPT):
             self._first_by_value()
             if self._foundset is None:
                 return
-        self._refresh_recordset_keep_position(key)
+        self._refresh_recordset_keep_position_file(key)
 
     def set_range(self, key):
         """Restrict cursor to key range and return first matching record.
@@ -3426,10 +3615,9 @@ class _CursorDirectValueRecordSet(_CursorDPT):
             )
             self._rscursor = self._foundset.recordset.OpenCursor()
             if self._rscursor.Accessible():
-                record = self._rscursor.AccessCurrentRecordForRead()
                 return (
                     self.dvcursor.GetCurrentValue().ExtractString(),
-                    record.RecNum(),
+                    self._rscursor.LastAdvancedRecNum(),
                 )
             dvcursor.Advance(1)
 
@@ -3445,69 +3633,41 @@ class _CursorDirectValueRecordSet(_CursorDPT):
         key is the value of the field which fits the search.
         value is the record number of the record which fits the search.
         """
-        # Need to take account of the direction cursor moves to get from
-        # current position to (key, value).  dvcursor component is fine but
-        # always stepping forward through rscursor component is wrong.
-        # set does it right.
-        dvcursor = self.dvcursor
+        fieldname = self.dptfieldname
+        context = self.dptdb
+        fieldvalue = dptapi.APIFieldValue(key)
+        dvcursor = context.OpenDirectValueCursor(
+            dptapi.APIFindValuesSpecification(fieldname),
+            dptapi.CURSOR_ASCENDING,
+        )
         try:
-            cpos = dvcursor.GetCurrentValue().ExtractString()
-            if cpos == key:
-                if self._rscursor.LastAdvancedRecNum() <= value:
-                    advance = 1
-                else:
-                    advance = -1
-                npos = cpos
-            else:
-                if cpos <= key:
-                    advance = 1
-                else:
-                    advance = -1
-                fieldvalue = dptapi.APIFieldValue()
-                fieldvalue.Assign(key)
-                dvcursor.SetPosition(fieldvalue)
-                pos = dvcursor.GetCurrentValue().ExtractString()
-                if pos == key:
-                    npos = pos
-                else:
-                    npos = None
-        except AttributeError:
-            if dvcursor is None:
-                return None
-            raise
-
-        if dvcursor.Accessible():
-            if key != npos:
-                return None
-            if key != cpos:
-                self._foundset.recordset.CloseCursor(self._rscursor)
-                self._foundset.close()
-                self._foundset = self.foundset_field_equals_value(
-                    dvcursor.GetCurrentValue()
-                )
-                self._rscursor = self._foundset.recordset.OpenCursor()
-                if advance > 0:
-                    self._rscursor.GotoFirst()
-                else:
-                    self._rscursor.GotoLast()
-            rscursor = self._rscursor
-            while rscursor.Accessible():
-                if value == rscursor.LastAdvancedRecNum():
-                    record = self._rscursor.AccessCurrentRecordForRead()
-                    return (
-                        self.dvcursor.GetCurrentValue().ExtractString(),
-                        record.RecNum(),
-                    )
-                rscursor.Advance(advance)
-
-        # Set by key and value failed.
-        self._new_value_context()
-        self._first_by_value()
-
+            dvcursor.AdoptPositionFrom(self.dvcursor)
+            dvcursor.SetPosition(fieldvalue)
+            key_exists = dvcursor.GetCurrentValue().ExtractString() == key
+        finally:
+            context.CloseDirectValueCursor(dvcursor)
+        if not key_exists:
+            return None
+        foundset = self.foundset_field_equals_value(fieldvalue)
+        try:
+            rscursor = foundset.recordset.OpenCursor()
+            try:
+                while rscursor.Accessible():
+                    if rscursor.LastAdvancedRecNum() < value:
+                        rscursor.Advance()
+                        continue
+                    if rscursor.LastAdvancedRecNum() > value:
+                        break
+                    self.__reposition_dvcursor(fieldvalue, rscursor)
+                    return (key, value)
+            finally:
+                foundset.recordset.CloseCursor(rscursor)
+        finally:
+            foundset.close()
         return None
 
     def count_records(self, partial=None):
-        """Return record count."""
+        """Return count of references to records."""
         fieldname = self.dptfieldname
         context = self.dptdb
         dvcursor = context.OpenDirectValueCursor(
@@ -3516,18 +3676,16 @@ class _CursorDirectValueRecordSet(_CursorDPT):
         dvcursor.SetDirection(dptapi.CURSOR_ASCENDING)
         if partial is not None:
             dvcursor.SetRestriction_Pattern(partial)
-        games = context.CreateRecordList()
+        count = 0
         dvcursor.GotoFirst()
         while dvcursor.Accessible():
             foundset = self.foundset_field_equals_value(
                 dvcursor.GetCurrentValue()
             )
-            games.Place(foundset.recordset)
+            count += foundset.recordset.Count()
             foundset.close()
             dvcursor.Advance(1)
         context.CloseDirectValueCursor(dvcursor)
-        count = games.Count()
-        context.DestroyRecordSet(games)
         return count
 
     def get_position_of_record(self, record, partial=None):
@@ -3549,7 +3707,7 @@ class _CursorDirectValueRecordSet(_CursorDPT):
                 if value.ExtractString() == index_key:
                     foundset = self.foundset_field_equals_value(value)
                     before = self.foundset_recordset_before_record_number(
-                        record_number, foundset
+                        record_number + 1, foundset
                     )
                     position += before.recordset.Count()
                     before.close()
@@ -3666,6 +3824,681 @@ class _CursorDirectValueRecordSet(_CursorDPT):
         )
         self.dvcursor.SetDirection(dptapi.CURSOR_ASCENDING)
 
+    def __reposition_dvcursor(self, fieldvalue, rscursor):
+        """Set dvcursor position to fieldvalue and rscursor position."""
+        self.dvcursor.SetPosition(fieldvalue)
+        self._foundset.close()
+        self._foundset = self._foundset_field_equals_value(
+            self.dvcursor.GetCurrentValue()
+        )
+        self._rscursor = self._foundset.recordset.OpenCursor()
+        rscursor.ExportPosition(self._rscursor)
+
+    def get_unique_primary_for_index_key(self, key):
+        """Return record reference on primary table given key on index."""
+        foundset = self.dptdb.FindRecords(
+            dptapi.APIFindSpecification(
+                self.dptfieldname,
+                dptapi.FD_EQ,
+                dptapi.APIFieldValue(key),
+            )
+        )
+        try:
+            rscursor = foundset.OpenCursor()
+            try:
+                if not rscursor.Accessible():
+                    return None
+                recordkey = rscursor.LastAdvancedRecNum()
+                rscursor.Advance()
+                if rscursor.Accessible():
+                    raise DatabaseError("Index must refer to unique record")
+                return recordkey
+            finally:
+                foundset.CloseCursor(rscursor)
+        finally:
+            self.dptdb.DestroyRecordSet(foundset)
+
+
+class _CursorGroupDirectValueRecordSet(_CursorDPT):
+    """A GroupDVCursor managing a APIRecordSetCursor on a record set.
+
+    A cursor implemented as a DPT record set cursor for access in record
+    number order managed by a DPT direct value cursor for access on an
+    ordered index field.
+
+    This class and its methods support the Cursor class in this module and may
+    not be appropriate in other contexts.
+    """
+
+    def __init__(self, group_contexts, *args, recordset=None, **kwargs):
+        """Delegate to superclass then do direct value cursor setup."""
+        super().__init__(*args, **kwargs)
+        if self._dptprimaryfieldname == self.dptfieldname:
+            raise DatabaseError(
+                "Cannot create Group Direct Value cursor "
+                + "for non-ordered field"
+            )
+        if recordset is not None:
+            raise DatabaseError(
+                self.__class__.__name__
+                + " does not support arbitrary recordsets"
+            )
+        for item in group_contexts.values():
+            if not isinstance(item, dptapi.APIDatabaseFileContext):
+                msg = " ".join(
+                    [
+                        "The group_contexts argument must be an iterable of",
+                        dptapi.APIDatabaseFileContext.__name__,
+                        "instances.",
+                    ]
+                )
+                raise DatabaseError(msg)
+        self._group_contexts = group_contexts
+
+        # A record set cursor managed by a group direct value cursor.
+        self.dvcursor = GroupDVCursor(
+            group_contexts,
+            dptapi.APIFindValuesSpecification(self.dptfieldname),
+            dptapi.CURSOR_ASCENDING,
+        )
+        self._first_by_value()
+
+    def close(self):
+        """Close the cursor."""
+        if self.dvcursor:
+            self.dvcursor.close_direct_value_cursor(self._group_contexts)
+        self.dvcursor = None
+        super().close()
+
+    def first(self):
+        """Position cursor at first record and return it."""
+        if self.dvcursor is None:
+            return None
+        self._new_value_context()
+        self._first_by_value()
+        return (
+            self.dvcursor.get_current_value_extract_string(),
+            (
+                self._rscursor.LastAdvancedFileContext().GetShortName(),
+                self._rscursor.LastAdvancedRecNum(),
+            ),
+        )
+
+    def last(self):
+        """Position cursor at last record and return it."""
+        if self.dvcursor is None:
+            return None
+        self._new_value_context()
+        self._last_by_value()
+        return (
+            self.dvcursor.get_current_value_extract_string(),
+            (
+                self._rscursor.LastAdvancedFileContext().GetShortName(),
+                self._rscursor.LastAdvancedRecNum(),
+            ),
+        )
+
+    def next(self):
+        """Position cursor at next record and return it."""
+        dvcursor = self.dvcursor
+        rscursor = self._rscursor
+        try:
+            rscursor.Advance(1)
+            if rscursor.Accessible():
+                return (
+                    dvcursor.get_current_value_extract_string(),
+                    (
+                        rscursor.LastAdvancedFileContext().GetShortName(),
+                        rscursor.LastAdvancedRecNum(),
+                    ),
+                )
+        except AttributeError:
+            if rscursor is None:
+                return None
+            raise
+        while not rscursor.Accessible():
+            dvcursor.advance()
+            if not dvcursor.accessible():
+                break
+            self._foundset.recordset.CloseCursor(rscursor)
+            self._foundset.close()
+            self._foundset = self.foundset_field_equals_value_for_group(
+                dvcursor.get_current_value_extract_string()
+            )
+            self._rscursor = self._foundset.recordset.OpenCursor()
+            rscursor = self._rscursor
+            if rscursor.Accessible():
+                return (
+                    dvcursor.get_current_value_extract_string(),
+                    (
+                        rscursor.LastAdvancedFileContext().GetShortName(),
+                        rscursor.LastAdvancedRecNum(),
+                    ),
+                )
+        # No more records for current position of direct value cursor
+        self._new_value_context()
+        self._last_by_value()
+
+        return None
+
+    def prev(self):
+        """Position cursor at previous record and return it."""
+        dvcursor = self.dvcursor
+        rscursor = self._rscursor
+        try:
+            rscursor.Advance(-1)
+            if rscursor.Accessible():
+                return (
+                    dvcursor.get_current_value_extract_string(),
+                    (
+                        rscursor.LastAdvancedFileContext().GetShortName(),
+                        rscursor.LastAdvancedRecNum(),
+                    ),
+                )
+        except AttributeError:
+            if rscursor is None:
+                return None
+            raise
+        while not rscursor.Accessible():
+            dvcursor.advance(step=-1)
+            if not dvcursor.accessible(reverse=True):
+                break
+            self._foundset.recordset.CloseCursor(rscursor)
+            self._foundset.close()
+            self._foundset = self.foundset_field_equals_value_for_group(
+                dvcursor.get_current_value_extract_string()
+            )
+            self._rscursor = self._foundset.recordset.OpenCursor()
+            rscursor = self._rscursor
+            rscursor.GotoLast()
+            if rscursor.Accessible():
+                return (
+                    dvcursor.get_current_value_extract_string(),
+                    (
+                        rscursor.LastAdvancedFileContext().GetShortName(),
+                        rscursor.LastAdvancedRecNum(),
+                    ),
+                )
+        # No more records for current position of direct value cursor
+        self._new_value_context()
+        self._first_by_value()
+
+        return None
+
+    def refresh_recordset_keep_position(self):
+        """Rebuild recordset and retain current cursor position.
+
+        Record insertion, deletion, or amendment, may have changed the
+        set of records which should be on the foundset.  Reset the
+        cursor as close as possible to it's current position in the
+        new record population.
+        """
+        key = self._get_keep_position_key()
+        if self.dvcursor is not None:
+            self._foundset = self.foundset_field_equals_value(
+                self.dvcursor.get_current_value_extract_string()
+            )
+        else:
+            self.dvcursor = GroupDVCursor(
+                self._group_contexts,
+                dptapi.APIFindValuesSpecification(self.dptfieldname),
+                dptapi.CURSOR_ASCENDING,
+            )
+            self._first_by_value()
+            if self._foundset is None:
+                return
+        self._refresh_recordset_keep_position_group(key)
+
+    def set_range(self, key):
+        """Restrict cursor to key range and return first matching record.
+
+        Subsequent cursor operations are limited to field occurrences
+        whose value starts with key.
+
+        """
+        fieldvalue = dptapi.APIFieldValue(key)
+        dvcursor = GroupDVCursor(
+            self._group_contexts,
+            dptapi.APIFindValuesSpecification(self.dptfieldname),
+            dptapi.CURSOR_ASCENDING,
+        )
+        try:
+            dvcursor.set_restriction_lo_limit(fieldvalue, True)
+            dvcursor.position_at_first()
+            while dvcursor.accessible():
+                if dvcursor.get_current_value_extract_string() >= key:
+                    break
+                dvcursor.advance()
+            else:
+                return None
+            target_key = dvcursor.get_current_value_extract_string()
+            foundset = self.foundset_field_equals_value_for_group(target_key)
+            try:
+                rscursor = foundset.recordset.OpenCursor()
+                try:
+                    if not rscursor.Accessible():
+                        return None
+                    self.__reposition_dvcursor(
+                        dptapi.APIFieldValue(target_key), rscursor
+                    )
+                    return (
+                        target_key,
+                        (
+                            rscursor.LastAdvancedFileContext().GetShortName(),
+                            rscursor.LastAdvancedRecNum(),
+                        ),
+                    )
+                finally:
+                    foundset.recordset.CloseCursor(rscursor)
+            finally:
+                foundset.close()
+        finally:
+            dvcursor.close_direct_value_cursor(self._group_contexts)
+        return None
+
+    def set_both(self, key, value):
+        """Position cursor at key and value and return record.
+
+        key is the value of the field which fits the search.
+        value is (<record number in file>, <file reference>) of the record
+        which is to be set.  <file reference> is currently an index into a
+        list of APIFileContext objects from which the short name of the
+        file can be taken.
+        """
+        key_exists = False
+        fieldvalue = dptapi.APIFieldValue(key)
+        dvcursor = GroupDVCursor(
+            self._group_contexts,
+            dptapi.APIFindValuesSpecification(self.dptfieldname),
+            dptapi.CURSOR_ASCENDING,
+        )
+        try:
+            for index, item in dvcursor._dvcursors.items():
+                item.AdoptPositionFrom(self.dvcursor._dvcursors[index])
+                item.SetPosition(fieldvalue)
+                key_exists |= item.GetCurrentValue().ExtractString() == key
+        finally:
+            dvcursor.close_direct_value_cursor(self._group_contexts)
+        if not key_exists:
+            return None
+        target_group_file_index, target_record_number = value
+        target_group_file_name = self._group_contexts[
+            target_group_file_index
+        ].GetShortName()
+        foundset = self.foundset_field_equals_value_for_group(key)
+        try:
+            rscursor = foundset.recordset.OpenCursor()
+            try:
+                while rscursor.Accessible():
+                    short_name = (
+                        rscursor.LastAdvancedFileContext().GetShortName()
+                    )
+                    if short_name < target_group_file_name:
+                        rscursor.Advance()
+                        continue
+                    if short_name > target_group_file_name:
+                        break
+                    recnum = rscursor.LastAdvancedRecNum()
+                    if recnum < target_record_number:
+                        rscursor.Advance()
+                        continue
+                    if recnum > target_record_number:
+                        break
+                    self.__reposition_dvcursor(fieldvalue, rscursor)
+                    return (key, value)
+            finally:
+                foundset.recordset.CloseCursor(rscursor)
+        finally:
+            foundset.close()
+        return None
+
+    def count_records(self, partial=None):
+        """Return count of references to records."""
+        dvcursor = GroupDVCursor(
+            self._group_contexts,
+            dptapi.APIFindValuesSpecification(self.dptfieldname),
+            dptapi.CURSOR_ASCENDING,
+        )
+        if partial is not None:
+            dvcursor.set_restriction_pattern(partial)
+        count = 0
+        dvcursor.position_at_first()
+        while dvcursor.accessible():
+            # Must use group context, not contexts of files in group.
+            foundset = self.foundset_field_equals_value_for_group(
+                dvcursor.get_current_value_extract_string()
+            )
+            count += foundset.recordset.Count()
+            foundset.close()
+            dvcursor.advance_no_dup()
+        dvcursor.close_direct_value_cursor(self._group_contexts)
+        return count
+
+    def get_position_of_record(self, record, partial=None):
+        """Return position of record in file or 0 (zero)."""
+        index_key, (cursor_index, record_number) = record
+        dvcursor = GroupDVCursor(
+            self._group_contexts,
+            dptapi.APIFindValuesSpecification(self.dptfieldname),
+            dptapi.CURSOR_ASCENDING,
+        )
+        if partial is not None:
+            dvcursor.set_restriction_pattern(partial)
+        position = 0
+        dvcursor.position_at_first()
+        while dvcursor.accessible():
+            value = dvcursor.get_current_value_extract_string()
+            if value >= index_key:
+                if value == index_key:
+                    for index in sorted(
+                        dvcursor.get_filenames_at_index_value(value)
+                    ):
+                        if index > cursor_index:
+                            break
+                        if index < cursor_index:
+                            foundset = self.foundset_field_equals_value_index(
+                                value, index
+                            )
+                            position += foundset.recordset.Count()
+                            foundset.close()
+                            continue
+                        foundset = self.foundset_field_equals_value_index(
+                            value, index
+                        )
+                        before = (
+                            self.foundset_recordset_before_record_number_index(
+                                record_number + 1, index, foundset
+                            )
+                        )
+                        position += before.recordset.Count()
+                        before.close()
+                        foundset.close()
+                break
+            for index in dvcursor.get_filenames_at_index_value(value):
+                foundset = self.foundset_field_equals_value_index(value, index)
+                position += foundset.recordset.Count()
+                foundset.close()
+            dvcursor.advance_no_dup()
+        dvcursor.close_direct_value_cursor(self._group_contexts)
+        return position
+
+    def get_record_at_position(self, position=None, partial=None):
+        """Return record for positionth record in file or None."""
+        # it is more efficient to scan from the nearest edge of the file
+        if position < 0:
+            direction = dptapi.CURSOR_DESCENDING
+            position = -1 - position
+            reverse = True
+        else:
+            direction = dptapi.CURSOR_ASCENDING
+            reverse = False
+        dvcursor = GroupDVCursor(
+            self._group_contexts,
+            dptapi.APIFindValuesSpecification(self.dptfieldname),
+            direction,
+        )
+        if partial is not None:
+            dvcursor.set_restriction_pattern(partial)
+        count = 0
+        record = None
+        dvcursor.position_at_first()
+        while dvcursor.accessible(reverse=reverse):
+            value = dvcursor.get_current_value_extract_string()
+            for cursor_index in sorted(
+                dvcursor.get_filenames_at_index_value(value), reverse=reverse
+            ):
+                # Must process foundset for each file in group with a
+                # record referenced by value.
+                foundset = self.foundset_field_equals_value_index(
+                    value, cursor_index
+                )
+
+                recordcount = foundset.recordset.Count()
+                count += recordcount
+                if count > position:
+                    rscursor = foundset.recordset.OpenCursor()
+                    rscursor.GotoFirst()
+                    if not rscursor.Accessible():
+                        foundset.recordset.CloseCursor(rscursor)
+                        foundset.close()
+                        record = None
+                        break
+                    rscursor.Advance(position - count + recordcount)
+                    if not rscursor.Accessible():
+                        foundset.recordset.CloseCursor(rscursor)
+                        foundset.close()
+                        record = None
+                        break
+                    record = (
+                        value,
+                        (
+                            cursor_index,
+                            rscursor.AccessCurrentRecordForRead().RecNum(),
+                        ),
+                    )
+                    foundset.recordset.CloseCursor(rscursor)
+                    foundset.close()
+                    break
+                foundset.close()
+            dvcursor.advance_no_dup()
+            if record is not None:
+                break
+        dvcursor.close_direct_value_cursor(self._group_contexts)
+        return record
+
+    def _first_by_value(self):
+        dvcursor = self.dvcursor
+        dvcursor.position_at_first()
+        while dvcursor.accessible():
+            foundset = self.foundset_field_equals_value_for_group(
+                dvcursor.get_current_value_extract_string()
+            )
+            rscursor = foundset.recordset.OpenCursor()
+            if rscursor.Accessible():
+                self._rscursor = rscursor
+                self._foundset = foundset
+                return
+            foundset.recordset.CloseCursor(rscursor)
+            foundset.close()
+            dvcursor.advance()
+        dvcursor.close_direct_value_cursor(self._group_contexts)
+        self.dvcursor = None
+        self._rscursor = None
+        self._foundset = None
+
+    def _last_by_value(self):
+        dvcursor = self.dvcursor
+        dvcursor.position_at_last()
+        while dvcursor.accessible(reverse=True):
+            foundset = self.foundset_field_equals_value_for_group(
+                dvcursor.get_current_value_extract_string()
+            )
+            rscursor = foundset.recordset.OpenCursor()
+            if rscursor.Accessible():
+                rscursor.GotoLast()
+                self._rscursor = rscursor
+                self._foundset = foundset
+                return
+            foundset.recordset.CloseCursor(rscursor)
+            foundset.close()
+            dvcursor.advance(step=-1)
+        dvcursor.close_direct_value_cursor(self._group_contexts)
+        self.dvcursor = None
+        self._rscursor = None
+        self._foundset = None
+
+    def _new_value_context(self):
+        self.dvcursor.close_direct_value_cursor(self._group_contexts)
+        self._foundset.recordset.CloseCursor(self._rscursor)
+        self._foundset.close()
+        self.dvcursor = GroupDVCursor(
+            self._group_contexts,
+            dptapi.APIFindValuesSpecification(self.dptfieldname),
+            dptapi.CURSOR_ASCENDING,
+        )
+
+    def _foundset_field_equals_value(self, value):
+        if isinstance(value, dptapi.APIFieldValue):
+            return new_dpt_groupfile_foundset(
+                self,
+                dptapi.APIFindSpecification(
+                    self.dptfieldname, dptapi.FD_EQ, value
+                ),
+            )
+        return new_dpt_groupfile_foundset(
+            self,
+            dptapi.APIFindSpecification(
+                self.dptfieldname,
+                dptapi.FD_EQ,
+                dptapi.APIFieldValue(value),
+            ),
+        )
+
+    def _foundset_field_equals_value_index(self, value, index):
+        if isinstance(value, dptapi.APIFieldValue):
+            return new_dpt_groupfile_foundset_index(
+                self,
+                index,
+                dptapi.APIFindSpecification(
+                    self.dptfieldname, dptapi.FD_EQ, value
+                ),
+            )
+        return new_dpt_groupfile_foundset_index(
+            self,
+            index,
+            dptapi.APIFindSpecification(
+                self.dptfieldname,
+                dptapi.FD_EQ,
+                dptapi.APIFieldValue(value),
+            ),
+        )
+
+    def _foundset_recordset_before_record_number_index(
+        self, recnum, index, recordset
+    ):
+        return new_dpt_groupfile_foundset_index(
+            self,
+            index,
+            dptapi.APIFindSpecification(dptapi.FD_NOT_POINT, recnum),
+            recordset.recordset,
+        )
+
+    def foundset_field_equals_value(self, value):
+        """Return _DPTFoundSet of records with field occurrence value.
+
+        The field name is in self.dptfieldname and the field should be
+        an ordered invisible field.
+        """
+        if self._delete_foundset_on_close_cursor:
+            return self._foundset_field_equals_value(value)
+        return new_dpt_groupfile_foundset(
+            self,
+            dptapi.APIFindSpecification(
+                self.dptfieldname,
+                dptapi.FD_EQ,
+                dptapi.APIFieldValue(value),
+            ),
+            self._foundset.recordset,
+        )
+
+    def foundset_field_equals_value_for_group(self, value):
+        """Return _DPTFoundSet of records with field occurrence value.
+
+        The field name is in self.dptfieldname and the field should be
+        an ordered invisible field.
+        """
+        if self._delete_foundset_on_close_cursor:
+            return super()._foundset_field_equals_value(value)
+        return new_dptfoundset(
+            self,
+            dptapi.APIFindSpecification(
+                self.dptfieldname,
+                dptapi.FD_EQ,
+                dptapi.APIFieldValue(value),
+            ),
+            self._foundset.recordset,
+        )
+
+    def foundset_field_equals_value_index(self, value, index):
+        """Return _DPTFoundSet of records with field occurrence value.
+
+        The DPTFoundSet is created for the indexth file in the file group.
+
+        The field name is in self.dptfieldname and the field should be
+        an ordered invisible field.
+        """
+        if self._delete_foundset_on_close_cursor:
+            return self._foundset_field_equals_value_index(value, index)
+        return new_dpt_groupfile_foundset_index(
+            self,
+            index,
+            dptapi.APIFindSpecification(
+                self.dptfieldname,
+                dptapi.FD_EQ,
+                dptapi.APIFieldValue(value),
+            ),
+            self._foundset.recordset,
+        )
+
+    def foundset_recordset_before_record_number_index(
+        self, recnum, index, recordset
+    ):
+        """Return _DPTFoundSet of records in recordset before recnum."""
+        if self._delete_foundset_on_close_cursor:
+            return self._foundset_recordset_before_record_number_index(
+                recnum, index, recordset
+            )
+        return new_dpt_groupfile_foundset_index(
+            self,
+            index,
+            dptapi.APIFindSpecification(dptapi.FD_NOT_POINT, recnum),
+            recordset.recordset,
+        )
+
+    def __reposition_dvcursor(self, fieldvalue, rscursor):
+        """Set dvcursor position to fieldvalue and rscursor position."""
+        self.dvcursor.set_position(fieldvalue)
+        self._foundset.close()
+        self._foundset = self._foundset_field_equals_value(
+            self.dvcursor.selected_cursor.GetCurrentValue()
+        )
+        self._rscursor = self._foundset.recordset.OpenCursor()
+        rscursor.ExportPosition(self._rscursor)
+
+    def get_unique_primary_for_index_key(self, key):
+        """Return record reference on primary table given key on index."""
+        foundset = self.dptdb.FindRecords(
+            dptapi.APIFindSpecification(
+                self.dptfieldname,
+                dptapi.FD_EQ,
+                dptapi.APIFieldValue(key),
+            )
+        )
+        try:
+            rscursor = foundset.OpenCursor()
+            try:
+                if not rscursor.Accessible():
+                    return None
+                recordkey = (
+                    rscursor.LastAdvancedFileContext().GetShortName(),
+                    rscursor.LastAdvancedRecNum(),
+                )
+                rscursor.Advance()
+                if rscursor.Accessible():
+                    raise DatabaseError("Index must refer to unique record")
+                return recordkey
+            finally:
+                foundset.CloseCursor(rscursor)
+        finally:
+            self.dptdb.DestroyRecordSet(foundset)
+
+    def _get_record_key(self, rscursor):
+        """Override and return the last advanced record identifier."""
+        return (
+            rscursor.LastAdvancedFileContext().GetShortName(),
+            rscursor.LastAdvancedRecNum(),
+        )
+
 
 class _DPTRecordSet:
     """Base class for _DPTRecordList and _DPTFoundSet.
@@ -3761,6 +4594,10 @@ class _DPTRecordSet:
 
         """
         del internalcursor
+        if self._context.opencontext.IsGroupContext():
+            return _CursorGroupRecordSet(
+                self._context, self._primary, self._primary, recordset=self
+            )
         return _CursorRecordSet(
             self._context, self._primary, self._primary, recordset=self
         )
@@ -3901,6 +4738,54 @@ def new_dptfoundset(obj, *finder_args):
             self._context = obj.table_connection
             self._primary = obj.primary
             self._recordset = obj.table_connection.FindRecords(*finder_args)
+
+    new_foundset = _EmptyDPTFoundSet()
+    new_foundset.__class__ = _DPTFoundSet
+    return new_foundset
+
+
+def new_dpt_groupfile_foundset(obj, *finder_args):
+    """Return a _DPTFoundSet, with same file context as obj, for finder_args.
+
+    obj._group_contexts is a list of open contexts for files in file group.
+    obj.primary is primary field name for obj._group_contexts[<index>].
+    finder_args are passed to obj.table_connection.FindRecords() call.
+
+    """
+
+    class _EmptyDPTFoundSet(_DPTRecordSet):
+        """Subclass which does not invoke superclass __init__()."""
+
+        def __init__(self):
+            """Initialize the attributes which do not need a deep copy."""
+            self._context = obj._group_contexts[
+                obj.dvcursor.selected_cursor_index
+            ]
+            self._primary = obj.primary
+            self._recordset = self._context.FindRecords(*finder_args)
+
+    new_foundset = _EmptyDPTFoundSet()
+    new_foundset.__class__ = _DPTFoundSet
+    return new_foundset
+
+
+def new_dpt_groupfile_foundset_index(obj, index, *finder_args):
+    """Return a _DPTFoundSet, with same file context as obj, for finder_args.
+
+    obj._group_contexts is a list of open contexts for files in file group.
+    obj.primary is primary field name for obj._group_contexts[<index>].
+    finder_args are passed to obj.table_connection.FindRecords() call.
+
+    """
+
+    class _EmptyDPTFoundSet(_DPTRecordSet):
+        """Subclass which does not invoke superclass __init__()."""
+
+        def __init__(self):
+            """Initialize the attributes which do not need a deep copy."""
+            self._context = obj._group_contexts[index]
+            self._primary = obj.primary
+            self._recordset = self._context.FindRecords(*finder_args)
 
     new_foundset = _EmptyDPTFoundSet()
     new_foundset.__class__ = _DPTFoundSet
