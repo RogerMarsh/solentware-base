@@ -56,6 +56,7 @@ class Database(_dpt.Database):
             with open(self.parms, "w", encoding="iso-8859-1") as parms:
                 parms.write("RCVOPT=X'00' " + os.linesep)
                 parms.write("MAXBUF=100 " + os.linesep)
+                parms.write(self.MAXRECNO_STR_FOR_PARMS + os.linesep)
 
     # Same as dptdu_database and _dpt versions.
     # Probably will need to be like versions for the other database

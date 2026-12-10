@@ -59,6 +59,7 @@ class Database(_dpt.Database):
             with open(self.parms, "w", encoding="iso-8859-1") as parms:
                 parms.write("RCVOPT=X'00' " + os.linesep)
                 parms.write("MAXBUF=100 " + os.linesep)
+                parms.write(self.MAXRECNO_STR_FOR_PARMS + os.linesep)
 
     def deferred_update_housekeeping(self):
         """Call Commit() if a non-TBO update is in progress.

@@ -91,6 +91,7 @@ class Database(_database.Database):
 
     """
 
+    MAXRECNO_STR_FOR_PARMS = "".join(("MAXRECNO=", str(2**31 - 1), " "))
     _file_per_database = True
 
     # Map control file bytestring keys to record number in APPCNTRL file.
@@ -397,6 +398,7 @@ class Database(_database.Database):
         if not os.path.exists(self.parms):
             with open(self.parms, "w", encoding="iso-8859-1") as parms:
                 parms.write("MAXBUF=10000 " + os.linesep)
+                parms.write(self.MAXRECNO_STR_FOR_PARMS + os.linesep)
 
     def close_database(self):
         """Close DPT database and destroy dptapi.APIDatabaseServices object."""
