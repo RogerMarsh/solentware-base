@@ -270,7 +270,7 @@ class DPTFile(_dpt.DPTFile):
         view_as_int = self.viewer_resetter.ViewAsInt
         table_b_pages_used = max(view_as_int("BHIGHPG", opencontext), 0)
         extra_table_b_pages = table_b_pages_used - self.table_b_pages_used
-        d_pages_needed = extra_table_b_pages * self.btod_factor
+        d_pages_needed = int(extra_table_b_pages * self.btod_factor) + 1
         dpgsused = view_as_int("DPGSUSED", opencontext)
         dsize = view_as_int("DSIZE", opencontext)
         if d_pages_needed > (dsize - dpgsused) * 10:
