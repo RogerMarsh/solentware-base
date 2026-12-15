@@ -92,6 +92,12 @@ class Database(_database.Database):
     """
 
     MAXRECNO_STR_FOR_PARMS = "".join(("MAXRECNO=", str(2**31 - 1), " "))
+
+    # Default value: subclasses should override if necessary.
+    # See dpt-dbms docs/m204xref.html#LOADXXXX for various LOAD parameter
+    # descriptions.
+    LOADMMFH_STR_FOR_PARMS = "".join(("LOADMMFH=", str(256), " "))
+
     _file_per_database = True
 
     # Map control file bytestring keys to record number in APPCNTRL file.
@@ -399,6 +405,7 @@ class Database(_database.Database):
             with open(self.parms, "w", encoding="iso-8859-1") as parms:
                 parms.write("MAXBUF=10000 " + os.linesep)
                 parms.write(self.MAXRECNO_STR_FOR_PARMS + os.linesep)
+                parms.write(self.LOADMMFH_STR_FOR_PARMS + os.linesep)
 
     def close_database(self):
         """Close DPT database and destroy dptapi.APIDatabaseServices object."""
