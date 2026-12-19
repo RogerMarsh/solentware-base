@@ -246,8 +246,8 @@ class _DBOpen:
 class Database_methods:
     def t01(self):
         self.assertRaisesRegex(
-            _dbdu.DatabaseError,
-            "database_cursor not implemented$",
+            AssertionError,
+            "$",
             self.database.database_cursor,
             *(None, None, None, None),
         )
@@ -307,8 +307,8 @@ class Database_methods:
 
     def t02_database_cursor(self):
         self.assertRaisesRegex(
-            _dbdu.DatabaseError,
-            "database_cursor not implemented$",
+            AssertionError,
+            "$",
             self.database.database_cursor,
             *(None, None),
         )

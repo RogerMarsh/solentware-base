@@ -63,10 +63,6 @@ class Database(_databasedu.Database):
     # def commit(self):
     #    """Override superclass method to do nothing."""
 
-    def database_cursor(self, file, field, keyrange=None, recordset=None):
-        """Not implemented for deferred update."""
-        raise DatabaseError("database_cursor not implemented")
-
     def do_final_segment_deferred_updates(self):
         """Do deferred updates for partially filled final segment."""
         # Write the final deferred segment database for each index

@@ -52,10 +52,6 @@ class Database(_databasedu.Database):
         """Return environment flags for deferred update."""
         return super().environment_flags(dbe)
 
-    def database_cursor(self, file, field, keyrange=None, recordset=None):
-        """Not implemented for deferred update."""
-        raise DatabaseError("database_cursor not implemented")
-
     def deferred_update_housekeeping(self):
         """Override and continue to do nothing.
 
