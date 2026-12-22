@@ -4603,7 +4603,7 @@ class _DPTRecordSet:
 
         """
         del internalcursor
-        if self._context.opencontext.IsGroupContext():
+        if self._context.IsGroupContext():
             return _CursorGroupRecordSet(
                 self._context, self._primary, self._primary, recordset=self
             )
